@@ -170,11 +170,13 @@ def add_architecture_command(commands: 'argparse._SubParsersAction[argparse.Argu
     trained_by_gradient_descent = architecture.trained_by_gradient_descent
     learns_matrices = 'matrix' in architecture.supported_datatypes
     learns_classes_of_sequences_or_residues = bool({'sequence', 'residues'} & set(architecture.supported_datatypes))
+    learns_classes_of_sequences_or_residues &= not architecture.supports_dual_targets
     learns_values_with_uncertainties = learns_classes_of_sequences_or_residues and architecture.supports_uncertainties
+    allows_refit = program_name == 'parrot-train' and architecture.name == 'conditioned_mlp_blend'
 
     # Every option set, in the order the help lists them, and whether this architecture offers it
     option_sets = [
-        (True, required_options(architecture)),
+        (True, required_options(architecture, allows_refit)),
         (True, data_options(architecture)),
         (learns_values_with_uncertainties, uncertainty_options()),
         (trained_by_gradient_descent, shared_training_loop_options()),
@@ -191,7 +193,7 @@ def add_architecture_command(commands: 'argparse._SubParsersAction[argparse.Argu
                                   help=f'{architecture.description} [{", ".join(architecture.supported_datatypes)}]',
                                   description=f'{description.removesuffix(".")} ({architecture.name}: '
                                               f'{architecture.description}).',
-                                  usage=command_usage(architecture))
+                                  usage=command_usage(architecture, allows_refit))
     add_examples_argument(command, program_name)
 
     # Options this architecture does not offer take their defaults, so every subcommand's arguments have the same names
@@ -201,7 +203,7 @@ def add_architecture_command(commands: 'argparse._SubParsersAction[argparse.Argu
             command.set_defaults(**option_defaults(options))
 
 
-def command_usage(architecture: type[ParrotArchitecture]) -> str:
+def command_usage(architecture: type[ParrotArchitecture], allows_refit: bool = False) -> str:
     """The usage line of an architecture's subcommand: its required arguments, then '[options]'
 
     argparse would list every option in the usage line; listing only the
@@ -216,9 +218,12 @@ def command_usage(architecture: type[ParrotArchitecture]) -> str:
     str
     """
     required = ['--input-file file', '--output-network name', '--split {' + ','.join(SPLIT_METHODS) + ',file}']
+    if allows_refit:
+        required[-1] = '(' + required[-1] + ' | --fit-all | --refit-from directory)'
     if len(architecture.supported_datatypes) > 1:
         required.append('-d {' + ','.join(architecture.supported_datatypes) + '}')
-    required.append('(--regression | --classification --num-classes N)')
+    required.append('--regression' if architecture.supports_dual_targets
+                    else '(--regression | --classification --num-classes N)')
     if 'matrix' in architecture.supported_datatypes:
         required.append('--matrix-file file.npz')
     return '%(prog)s ' + ' '.join(required) + ' [options]'
@@ -243,7 +248,7 @@ def option_defaults(options: argparse.ArgumentParser) -> dict[str, Any]:
 # .................................................................
 # The option sets
 
-def required_options(architecture: type[ParrotArchitecture]) -> argparse.ArgumentParser:
+def required_options(architecture: type[ParrotArchitecture], allows_refit: bool = False) -> argparse.ArgumentParser:
     """The options every command must give: the datafile, the network, the split, the datatype (if there is a choice) and the task
 
     Parameters
@@ -263,7 +268,9 @@ def required_options(architecture: type[ParrotArchitecture]) -> argparse.Argumen
                        help="where to save the trained network ('.pt' is added if the name does not end with it); "
                             'every other output is named after it, including <name>_info.txt, which describes how '
                             'the network was trained')
-    group.add_argument('--split', dest='split', required=True, metavar='{' + ','.join(SPLIT_METHODS) + ',file}',
+    split_group = group.add_mutually_exclusive_group(required=True) if allows_refit else group
+    split_group.add_argument('--split', dest='split', required=not allows_refit,
+                       metavar='{' + ','.join(SPLIT_METHODS) + ',file}',
                        help='how to divide the data into training, validation and test sets: a split-file (e.g. '
                             'from parrot-preprocess --split; a file of this name is always read first, even one '
                             "called 'random'), or a method, as parrot-preprocess --split does it: 'mmseqs' keeps "
@@ -271,6 +278,19 @@ def required_options(architecture: type[ParrotArchitecture]) -> argparse.Argumen
                             "keeps similar sequences (found by PARROT's k-mer search) in the same set, and "
                             "'random' assigns sequences at random, keeping identical ones together. A method aims "
                             'for the fractions given by --set-fractions')
+    if allows_refit:
+        split_group.add_argument('--fit-all', action='store_true',
+                                 help='train one final model on all rows using explicit hyperparameters and '
+                                      '--blend-weights; uses exactly --epochs at --learning-rate, with fixed '
+                                      'kernel alpha/gamma and no validation, search or calibration')
+        split_group.add_argument('--refit-from', metavar='directory',
+                                 help='train one final model on all input rows using the saved production recipe '
+                                      'in a completed <model>_nested_cv directory; restores encoding, optimizer, '
+                                      'batching, epoch/LR schedule and calibrated blend weights without CV or search')
+        fixed = options.add_argument_group('all-data training')
+        fixed.add_argument('--blend-weights', nargs=2, type=float, metavar=('FIRST', 'SECOND'),
+                           help='with --fit-all: fixed neural contribution for each target, each in [0,1]; '
+                                'prediction = weight * neural + (1-weight) * kernel')
 
     datatypes = architecture.supported_datatypes
     if len(datatypes) > 1:
@@ -278,6 +298,14 @@ def required_options(architecture: type[ParrotArchitecture]) -> argparse.Argumen
         group.add_argument('-d', '--datatype', choices=datatypes, required=True,
                            help=f'format of the datafile: {", ".join(meanings[:-1])} or {meanings[-1]}')
 
+    if architecture.supports_dual_targets:
+        group.add_argument('--regression', action='store_true', required=True,
+                           help='jointly predict two continuous sequence targets')
+        group.add_argument('--target-names', nargs=2, default=['target1', 'target2'], metavar=('FIRST', 'SECOND'),
+                           help='ordered target names; the second head receives predicted FIRST '
+                                '(default: target1 target2)')
+        options.set_defaults(classification=False, num_classes=None)
+        return options
     task = group.add_mutually_exclusive_group(required=True)
     task.add_argument('--regression', action='store_true', help='the values to predict are numbers')
     task.add_argument('--classification', action='store_true',
@@ -694,6 +722,11 @@ def parse_arguments(parser: argparse.ArgumentParser, argv: Sequence[str] | None 
     if problem is not None:
         parser.error(problem)
     parsed = parser.parse_args(arguments)
+    if getattr(parsed, 'blend_weights', None) is not None and not getattr(parsed, 'fit_all', False):
+        parser.error('--blend-weights requires --fit-all')
+    if getattr(parsed, 'refit_from', None) is not None:
+        from parrot.scripts.conditioned_refit import check_cli_options
+        check_cli_options(parser, arguments)
     validate_amp_architecture(parsed.architecture, parsed.amp)
     check_resume_arguments(parsed, resumed)
     return parsed

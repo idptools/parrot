@@ -117,9 +117,31 @@ For long runs, `--checkpoint` saves atomic resumable state and `--training-log` 
 
 Test reports now include MAE, RMSE, signed bias and R2, with mean protein errors for residue/matrix tasks. Per-protein and length-stratified metric tables accompany the pooled test statistics; `--no-stats` suppresses all three statistics files.
 
+For two related continuous measurements per sequence, opt in to `conditioned_mlp`. It trains a shared neural trunk and two heads jointly, with predicted target 1 feeding the target 2 head. Supply `ID sequence first_value second_value` rows, with both measurements present:
+
+```bash
+parrot-train conditioned_mlp --input-file paired.tsv --output-network paired.pt \
+    --split kmer --regression --target-names PBS Triton --seed 2020
+parrot-predict sequences.txt paired.pt predictions.tsv
+```
+
+This architecture fits feature and target scaling on training data, uses equally weighted normalized MSE for both targets, and reports each target's accuracy separately. The existing architectures keep their defaults. See [joint sequence regression](docs/usage/conditioned_mlp.rst) for PLM encodings, conditioning order, constraints and Python usage.
+
+The separate opt-in `conditioned_mlp_blend` architecture adds two RBF kernel-ridge models and a learned neural/kernel weight for each target. Kernels and blend weights use held-out predictions inside the selection stage; neural training and its joint loss retain their behavior. It supports ordinary train/optimize and nested group CV. See [conditioned neural/kernel blending](docs/usage/conditioned_mlp_blend.rst) for target links, kernel grids, prediction and saved-state details.
+
 ### 2. Optimize hyperparameters and train a network: ``parrot-optimize``
 
 The ``parrot-optimize`` command searches for the best-performing hyperparameters of an architecture on a given dataset (e.g. ``parrot-optimize cnn --input-file data.tsv --output-network network.pt --split kmer -d residues --regression``), then trains and tests a network with them, as ``parrot-train`` would. It tunes the initial learning rate (for networks trained epoch by epoch; any chosen schedule, safeguards and recovery policy are fixed throughout the search) and every hyperparameter the architecture marks as searched (for the BRNN, the number of layers and the hidden vector size), dropping poor configurations after a few epochs (successive halving) and proposing new ones where good results have clustered (TPE). Any hyperparameter given on the command line is fixed rather than searched. It takes considerably longer than ``parrot-train``: the default 50 trials cost about as much as 15-20 training runs.
+
+For small datasets, opt in to **repeated nested group CV followed by an all-data refit**:
+
+```bash
+parrot-optimize conditioned_mlp --input-file paired.tsv --output-network final.pt \
+    --split groups --group-file groups.txt --regression --target-names PBS Triton \
+    --nested-cv 3 --cv-folds 3 --cv-repeats 3 --trials 20 --seed 824
+```
+
+The group file has one label per input data row. Inner folds select hyperparameters and training duration; outer folds estimate accuracy on excluded groups. Each row receives one held-out prediction per repeat. A fresh inner search then selects a separate model trained on **all rows**. Accuracy reports belong to the outer-fold models; the final all-data artifact has no independent test score. Standard training defaults are unchanged. See [nested group cross-validation](docs/usage/nested_cross_validation.rst) for grouping alternatives, reports, runtime and supported options.
 
 ### 3. Generate predictions with a trained network: ``parrot-predict``
 

@@ -247,6 +247,14 @@ def performance_metrics(true_values: Sequence[np.ndarray], predictions: Sequence
         rounded to METRIC_DECIMALS places.
     """
 
+    if task.target_names is not None:
+        # Keep targets separate: a pooled correlation can be dominated by their different units/means.
+        scalar_task = Task('sequence', 1)
+        return {f'{name} {metric}': value
+                for index, name in enumerate(task.target_names)
+                for metric, value in performance_metrics([np.asarray(true)[index] for true in true_values],
+                                                         [np.asarray(pred)[index] for pred in predictions],
+                                                         scalar_task).items()}
     true_flat, predicted_flat = labelled_values(true_values, predictions, task, probabilistic)
     metrics: dict[str, Any] = {}
 

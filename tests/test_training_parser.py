@@ -7,6 +7,7 @@ subcommands existed still working.
 These tests only parse arguments; tests/test_cli.py runs the commands.
 """
 
+import re
 from types import ModuleType
 
 import pytest
@@ -216,8 +217,10 @@ def test_commands_that_do_not_start_with_an_architecture_are_explained(arguments
 def test_command_help_lists_architectures_by_kind(capsys):
     """Neural networks for sequence and residue data, then models fitted in one step, then matrix architectures"""
     listing = help_text(parrot_train, ['-h'], capsys)
-    positions = {name: listing.index(f'    {name} ') for name in BUILT_IN_ARCHITECTURES}
-    assert max(positions[name] for name in ('brnn', 'cnn', 'composition', 'transformer', 'unet')) < \
+    # argparse may put a long architecture name on a line of its own.
+    positions = {name: re.search(r'^    ' + re.escape(name) + r'\s', listing, re.MULTILINE).start()
+                 for name in BUILT_IN_ARCHITECTURES}
+    assert max(positions[name] for name in ('brnn', 'cnn', 'composition', 'conditioned_mlp', 'transformer', 'unet')) < \
         min(positions[name] for name in ('gbrt', 'knn', 'linear', 'random_forest', 'svm')) and \
         max(positions[name] for name in ('gbrt', 'knn', 'linear', 'random_forest', 'svm')) < positions['unet2d']
 

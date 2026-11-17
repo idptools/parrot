@@ -93,6 +93,9 @@ def architecture_configurations() -> list[tuple[str, dict[str, Any]]]:
     """
     configurations = []
     for name in available_architectures():
+        if get_architecture(name).supports_dual_targets:
+            # The existing snapshots pin scalar/classification tasks. Joint regression has dedicated tests.
+            continue
         hyperparameters = get_architecture(name).hyperparameters
         switches = [hyperparameter.name for hyperparameter in hyperparameters if hyperparameter.value_type is bool]
         for setting in itertools.product((True, False), repeat=len(switches)):

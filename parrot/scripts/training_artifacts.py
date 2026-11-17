@@ -17,6 +17,16 @@ RESUME_OVERRIDES = {'output_network', 'verbose', 'silent', 'include_figs', 'no_s
 
 def normalized_arguments(args: argparse.Namespace) -> dict[str, Any]:
     values = {name: value for name, value in vars(args).items() if not name.startswith('_')}
+    for name in ('jaccard_k', 'jaccard_threshold'):
+        if values.get(name) is None:
+            values.pop(name, None)
+    # Preserve argument identities of ordinary searches saved before nested CV existed.
+    if values.get('nested_cv') is None:
+        values.pop('nested_cv', None)
+        if values.get('cv_repeats') == 1:
+            values.pop('cv_repeats', None)
+        if values.get('group_file') is None:
+            values.pop('group_file', None)
     for name in (*PATH_ARGUMENTS, 'split', 'encode'):
         value = values.get(name)
         if value is not None and (name in PATH_ARGUMENTS or os.path.isfile(value)):

@@ -20,6 +20,14 @@ residue and matrix tasks. These are training settings, separate from the
 architecture hyperparameters below. With a schedule or recovery enabled,
 ``parrot-optimize`` searches the initial learning rate and holds the policy fixed.
 
+For two related continuous values per sequence, the opt-in ``conditioned_mlp``
+architecture shares a neural trunk and conditions the second prediction on the
+first. See :doc:`conditioned_mlp` for its paired-target input and joint loss.
+
+``conditioned_mlp_blend`` adds separately fitted RBF kernel-ridge predictions
+and inner-held-out blend calibration specifically for paired sequence
+regression. See :doc:`conditioned_mlp_blend` for the staged fitting workflow.
+
 Which architecture should I use?
 ---------------------------------
 

@@ -152,9 +152,10 @@ class LinearTestArchitecture(ParrotArchitecture):
 # Every built-in architecture for sequence or residue data, plus the test-only one. The built-in
 # list is read from the registry, so architectures added to PARROT later are covered by the
 # shared tests automatically. Tests that use these must request the `test_architecture` fixture.
-# Architectures for matrix data have their own shared tests (test_matrix_architectures.py).
+# Matrix and paired-target architectures have their own task-specific tests.
 BUILT_IN_ARCHITECTURES = [name for name in available_architectures()
-                          if set(get_architecture(name).supported_datatypes) & {'sequence', 'residues'}]
+                          if set(get_architecture(name).supported_datatypes) & {'sequence', 'residues'}
+                          and not get_architecture(name).supports_dual_targets]
 ARCHITECTURES_UNDER_TEST = BUILT_IN_ARCHITECTURES + [LinearTestArchitecture.name]
 
 # Every built-in architecture for matrix data

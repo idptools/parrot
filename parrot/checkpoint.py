@@ -45,7 +45,8 @@ LEGACY_DATATYPES = ('sequence', 'residues')
 LEGACY_BRNN_KEYS = ('lstm.weight_ih_l0', 'fc.bias')
 
 
-def save_network(path: str, network: ParrotArchitecture, encoder: SequenceEncoder) -> None:
+def save_network(path: str, network: ParrotArchitecture, encoder: SequenceEncoder,
+                 metadata: dict[str, Any] | None = None) -> None:
     """Save a network, and everything needed to rebuild it, to a single file
 
     Parameters
@@ -56,6 +57,9 @@ def save_network(path: str, network: ParrotArchitecture, encoder: SequenceEncode
         The network to save
     encoder : SequenceEncoder
         The encoder the network was trained with
+    metadata : dict or None, optional
+        Additional artifact provenance, such as the evaluation role of a
+        nested-CV outer model or an all-data refit. Omitted for ordinary saves.
     """
 
     checkpoint = {
@@ -68,6 +72,8 @@ def save_network(path: str, network: ParrotArchitecture, encoder: SequenceEncode
         'encoding': encoder.to_config(),
         'state_dict': cpu_state_dict(network),
     }
+    if metadata is not None:
+        checkpoint['metadata'] = metadata
     atomic_save(checkpoint, path)
 
 

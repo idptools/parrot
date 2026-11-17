@@ -9,6 +9,9 @@ Welcome to PARROT's documentation!
    usage/parrot-preprocess
    usage/parrot-train
    usage/architectures
+   usage/conditioned_mlp
+   usage/conditioned_mlp_blend
+   usage/nested_cross_validation
    usage/training_controls
    usage/matrix_data
    usage/uncertainties

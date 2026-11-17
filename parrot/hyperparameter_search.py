@@ -377,6 +377,8 @@ class TrialTrainer:
         network = self._build(trial)
         if progress.network_state is not None:
             network.load_state_dict(progress.network_state)
+        else:
+            network.prepare_training(train_loader)
         optimizer = self.options.build_optimizer(network, self.space.learning_rate(trial.values))
         controller = LearningRateController(optimizer, self.options) if self.options.controls_lr else None
         if progress.optimizer_state is not None:

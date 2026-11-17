@@ -212,7 +212,13 @@ def compute_batch_loss(network: nn.Module, batch: pid.Batch, task: Task, criteri
         # Loss reductions, squared errors and Gaussian NLL always use FP32.
         outputs = outputs.float()
 
-    if equal_protein_weighting:
+    if task.is_dual_target:
+        # Both targets contribute equally after scaling by training-only SDs.
+        # Divide by two here; callers already average the summed loss over sequences.
+        scale = network.target_scale
+        residuals = (outputs - targets) / scale
+        loss = criterion(residuals, torch.zeros_like(residuals)) / 2
+    elif equal_protein_weighting:
         loss = equal_protein_loss(network, outputs, targets, batch.lengths, task, criterion)
     elif task.uncertainties:
         loss = criterion(*labelled_with_uncertainties(outputs, targets, batch.lengths), model_error_of(network))
@@ -805,6 +811,8 @@ def train(network: ParrotArchitecture, train_loader: DataLoader, val_loader: Dat
             raise ValueError('Training controls apply to neural networks trained by gradient descent')
         return fit_in_one_step(network, train_loader, val_loader, task, device, on_improvement, silent, timing)
 
+    if saved is None:
+        network.prepare_training(train_loader)
     optimizer = options.build_optimizer(network, learning_rate)
     criterion = build_loss_criterion(task)
     history = TrainingHistory()

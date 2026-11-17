@@ -61,6 +61,10 @@ def warn_about_dataset(data: list[list[Any]], task: Task) -> None:
         report_missing_labels(data, 'residue labels' if task.per_residue else 'matrix values')
     if task.is_classification:
         check_class_imbalance(data)
+    elif task.target_names is not None:
+        for index, name in enumerate(task.target_names):
+            print(f'Target {index + 1}: {name} (automatically scaled from training data)')
+            check_regression_values([[row[0], row[1], row[2][index]] for row in data])
     else:
         check_regression_values(data)
 

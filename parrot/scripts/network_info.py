@@ -244,7 +244,7 @@ def data_section(run: 'TrainingRun') -> Section:
 
     entries = [('input file', run.data_file),
                ('input file SHA-256', file_sha256(run.data_file)),
-               ('datatype', DATATYPE_DESCRIPTIONS[task.datatype]),
+               ('datatype', 'two values per sequence' if task.is_dual_target else DATATYPE_DESCRIPTIONS[task.datatype]),
                ('task', describe_task(task)),
                ('sequences', f'{total:,}: {len(run.train_set):,} training, {len(run.val_set):,} validation, '
                              f'{len(run.test_set):,} test'),
@@ -285,6 +285,8 @@ def file_sha256(path: str) -> str:
 
 def describe_task(task: Task) -> str:
     """'regression', 'regression with uncertainties' or 'classification into N classes (labelled 0 to N-1)'."""
+    if task.target_names is not None:
+        return f'joint sequence regression: {task.target_names[0]} then {task.target_names[1]}'
     if task.is_classification:
         return f'classification into {task.num_classes} classes (labelled 0 to {task.num_classes - 1})'
     if task.uncertainties:
@@ -308,6 +310,10 @@ def describe_values(task: Task, values: Sequence[Any]) -> tuple[str, str]:
     (str, str)
         A 'name : value' entry
     """
+    if task.target_names is not None:
+        descriptions = [f'{name}: {describe_values(Task("sequence", 1), [np.asarray(v)[i] for v in values])[1]}'
+                        for i, name in enumerate(task.target_names)]
+        return ('values', '; '.join(descriptions))
     pooled = np.concatenate([np.ravel(np.asarray(value, dtype=float)) for value in values])
     unit = 'sequence' if task.datatype == 'sequence' else 'residue' if task.datatype == 'residues' else 'cell'
 
@@ -411,6 +417,11 @@ def architecture_section(network: ParrotArchitecture) -> Section:
     without_effect = network.settings_without_effect()
     entries += [(name, f'{value} (no effect: {without_effect[name]})' if name in without_effect else str(value))
                 for name, value in network.hyperparameter_values.items()]
+    if network.task.target_names is not None:
+        entries.append(('conditioning', f'predicted {network.task.target_names[0]} feeds the '
+                                        f'{network.task.target_names[1]} head; both losses update the shared trunk'))
+        entries.append(('training target means', str(getattr(network, 'target_mean').detach().cpu().tolist())))
+        entries.append(('training target scales', str(getattr(network, 'target_scale').detach().cpu().tolist())))
 
     if not network.trained_by_gradient_descent:
         entries.append(('model', 'fitted in one step with scikit-learn (see below)'))
@@ -538,6 +549,9 @@ def best_epoch(val_losses: Sequence[float]) -> int | None:
 
 def describe_loss(task: Task, equal_protein_weighting: bool = False) -> str:
     """The loss function training minimizes (see train_network.build_loss_criterion)."""
+    if task.is_dual_target:
+        return ('squared error divided by each target\'s training SD squared (with the target_scale_floor), '
+                'averaged equally over the two targets and over sequences; validation uses the same training scales')
     if task.uncertainties:
         if equal_protein_weighting:
             return ('Gaussian negative log-likelihood with variance SD^2 + s^2, averaged over labelled values '

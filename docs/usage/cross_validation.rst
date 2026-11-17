@@ -2,6 +2,7 @@
  Evaluating a Network with Cross-Validation:
 =============================================
 
+
 This page walks-through a full example of using 10-fold cross-validation to validate that PARROT is training accurate and generalizeable networks. (This is cross-validation to evaluate networks; ``parrot-optimize --cv-folds`` uses cross-validation for a different purpose, to score hyperparameter configurations.) For the purposes of this example, we will use the "seq_regress_dataset.tsv" dataset found in the **/data** folder. For the purposes of this example, I'm going to be saving the split-files, networks and other output files to a folder named "cv_test". PARROT does not create output folders, so make it first:
 
 .. code-block:: bash
@@ -119,3 +120,9 @@ Finally, now that we have a good estimate of how reliable our networks' predicti
     parrot-train brnn --input-file data/seq_regress_dataset.tsv --output-network cv_test/final_cvnetwork.pt --split random -d sequence --regression -nl 2 -hs 15 -lr 0.001 -b 16 -e 350 --set-fractions 0.79 0.2 0.01
 
 Now if we want, we can use final_cvnetwork.pt to predict unlabeled sequences with ``parrot-predict``.
+
+
+For an automated workflow that tunes within inner group folds, estimates
+accuracy on repeated outer group folds, and fits a separate final model on
+all measurements, see :doc:`nested_cross_validation`. The manual example below
+remains available for independently trained fold models.

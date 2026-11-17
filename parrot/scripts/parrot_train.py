@@ -78,6 +78,21 @@ def run() -> None:
     args = training_parser.parse_arguments(build_parser())
     arguments.print_header(PROGRAM_NAME, args.silent)
 
+    if getattr(args, 'refit_from', None) is not None:
+        from parrot.scripts import conditioned_refit
+        conditioned_refit.run(args)
+        return
+
+    if args.architecture == 'conditioned_mlp_blend':
+        arguments.check_fraction(args.learning_rate, 'Learning rate')
+        if args.fit_all:
+            from parrot.scripts import conditioned_full_fit
+            conditioned_full_fit.run(args, training_parser.training_options_from_args(args))
+            return
+        from parrot.scripts import conditioned_blend
+        conditioned_blend.run(args, PROGRAM_NAME, training_parser.training_options_from_args(args))
+        return
+
     # Check the training-specific arguments before any data is loaded
     arguments.check_fraction(args.learning_rate, 'Learning rate')
     training_options = training_parser.training_options_from_args(args)

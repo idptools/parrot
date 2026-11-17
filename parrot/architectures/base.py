@@ -95,6 +95,7 @@ class ParrotArchitecture(nn.Module):
     supported_datatypes: ClassVar[tuple[str, ...]] = ('sequence', 'residues')
     trained_by_gradient_descent: ClassVar[bool] = True
     supports_uncertainties: ClassVar[bool] = True
+    supports_dual_targets: ClassVar[bool] = False
 
     def __init__(self, input_size: int, task: Task, hyperparameter_values: Mapping[str, HyperParameterValue]) -> None:
         """
@@ -120,6 +121,8 @@ class ParrotArchitecture(nn.Module):
                              f"{' and '.join(self.supported_datatypes)}-mapped data, not '{task.datatype}' data")
         if task.uncertainties and not self.supports_uncertainties:
             raise ValueError(f"The '{self.name}' architecture cannot be trained on values with uncertainties")
+        if task.is_dual_target and not self.supports_dual_targets:
+            raise ValueError(f"The '{self.name}' architecture does not support two-target regression")
 
         super().__init__()
         self.input_size = input_size
@@ -222,12 +225,19 @@ class ParrotArchitecture(nn.Module):
 
     @property
     def num_classes(self) -> int:
-        """Number of output values per sequence (or per residue)."""
+        """Classification logit count (1 for regression); task.num_outputs counts regression targets."""
         return self.task.num_classes
 
     def forward(self, x: torch.Tensor, lengths: torch.Tensor | None = None) -> torch.Tensor:
         """Map a batch of encoded sequences to outputs (see the class docstring)."""
         raise NotImplementedError
+
+    def prepare_training(self, loader: DataLoader[Any]) -> None:
+        """Fit architecture-specific preprocessing on training data, if needed.
+
+        The default does nothing. Fitted preprocessing must be saved in the
+        state dict and retained when training continues or resumes.
+        """
 
     def fit(self, loader: DataLoader[Any]) -> None:
         """Fit a model that is not trained by gradient descent (trained_by_gradient_descent = False) in one step.

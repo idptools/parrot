@@ -26,6 +26,7 @@ Licensed under the MIT license.
 
 import math
 import numbers
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -76,6 +77,10 @@ class Task:
         and uncertainties. Saved with the task so evaluation uses the same loss.
     huber_delta : float, optional
         Positive finite Huber transition in target units (default 1).
+    target_names : tuple of two str or None, optional
+        Explicitly opt into paired sequence regression. The conditioned_mlp
+        architecture predicts the second target conditioned on the first.
+        Both measurements must be present; normalized MSE is used.
 
     Raises
     ------
@@ -94,6 +99,7 @@ class Task:
     uncertainties: bool = False
     regression_loss: str = 'auto'
     huber_delta: float = 1.0
+    target_names: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
         """Check the settings, raising ValueError as described above, and store num_classes and width as plain ints."""
@@ -106,6 +112,21 @@ class Task:
                              f'{self.num_classes!r}')
         # Store a plain int even if given a NumPy integer (e.g. read from an array's shape)
         object.__setattr__(self, 'num_classes', int(self.num_classes))
+
+        if self.target_names is not None:
+            if not isinstance(self.target_names, (tuple, list)):
+                raise ValueError('Two distinct target names are required')
+            names = tuple(self.target_names)
+            if (len(names) != 2
+                    or any(not isinstance(name, str) or re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', name) is None
+                           for name in names) or len({name.casefold() for name in names}) != 2):
+                raise ValueError('Two distinct target names are required (letters, digits and underscores; '
+                                 'start with a letter)')
+            object.__setattr__(self, 'target_names', names)
+            if self.datatype != 'sequence' or self.num_classes != 1 or self.uncertainties:
+                raise ValueError('Two targets require sequence regression without uncertainties')
+            if self.regression_loss not in ('auto', 'mse'):
+                raise ValueError('Two-target regression uses training-scale-normalized MSE only')
 
         if self.width is not None:
             if self.datatype != 'matrix':
@@ -135,7 +156,17 @@ class Task:
         """Effective regression loss, retaining the original datatype-dependent defaults."""
         if self.regression_loss != 'auto':
             return self.regression_loss
-        return 'mse' if self.per_residue or self.is_matrix else 'mae'
+        return 'mse' if self.per_residue or self.is_matrix or self.is_dual_target else 'mae'
+
+    @property
+    def is_dual_target(self) -> bool:
+        """Two jointly trained continuous sequence targets, explicitly opted into by their names."""
+        return self.target_names is not None
+
+    @property
+    def num_outputs(self) -> int:
+        """Regression target count or classification logit count."""
+        return 2 if self.is_dual_target else self.num_classes
 
     @property
     def is_classification(self) -> bool:
@@ -167,6 +198,8 @@ class Task:
     def to_config(self) -> dict[str, Any]:
         """Return a plain dictionary describing this task (used when saving networks)."""
         config: dict[str, Any] = {'datatype': self.datatype, 'num_classes': self.num_classes}
+        if self.target_names is not None:
+            config['target_names'] = list(self.target_names)
         if self.is_matrix:
             config['width'] = self.width
             config['symmetric'] = self.symmetric
@@ -185,4 +218,5 @@ class Task:
         return cls(datatype=config['datatype'], num_classes=int(config['num_classes']), width=config.get('width'),
                    symmetric=bool(config.get('symmetric', False)),
                    uncertainties=bool(config.get('uncertainties', False)),
-                   regression_loss=config.get('regression_loss', 'auto'), huber_delta=config.get('huber_delta', 1.0))
+                   regression_loss=config.get('regression_loss', 'auto'), huber_delta=config.get('huber_delta', 1.0),
+                   target_names=config.get('target_names'))

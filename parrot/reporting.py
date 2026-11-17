@@ -103,6 +103,13 @@ def report_test_results(labeled: LabeledPredictions, task: Task, output_prefix: 
         written += write_evaluation_tables(labeled, predictions, task, output_prefix, probabilistic)
 
     if include_figs:
+        if task.target_names is not None:
+            for index, name in enumerate(task.target_names):
+                written += figures.plot_test_results([np.asarray(v)[index] for v in labeled.true_values],
+                                                     [np.asarray(v)[index] for v in predictions], Task('sequence', 1),
+                                                     output_prefix + '_' + name,
+                                                     pearson=metrics.get(f'{name} Pearson R'))
+            return metrics, written
         # Regression figures show the Pearson r of the metrics, so the two always agree
         written += figures.plot_test_results(labeled.true_values, predictions, task, output_prefix, probabilistic,
                                              pearson=metrics.get('Pearson R'))
@@ -243,6 +250,8 @@ def write_predictions(names: Sequence[str], sequences: Sequence[str], true_value
     """
 
     with open(output_path, 'w') as fh:
+        if task.target_names is not None:
+            fh.write('# ID sequence ' + ' '.join(task.target_names) + ' (TRUE/PRED rows)\n')
         for i, (name, sequence, true_value, prediction) in enumerate(zip(names, sequences, true_values, predictions)):
             if name == '':
                 name = f'test{i}'
@@ -338,6 +347,9 @@ def write_unlabeled_predictions(names: Sequence[str] | None, sequences: Sequence
 
     decimals = PROBABILITY_DECIMALS if probabilistic else None
     with open(output_path, 'w') as fh:
+        if task.target_names is not None:
+            fh.write('# ' + ('ID ' if names is not None else '') + 'sequence '
+                     + ' '.join(task.target_names) + '\n')
         for index, sequence in enumerate(sequences):
             predicted = output_to_prediction(outputs[sequence], task, probabilistic)
             values = format_values(predicted, decimals)

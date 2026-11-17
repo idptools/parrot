@@ -23,7 +23,8 @@ from parrot.architectures.registry import (available_architectures, build_networ
                                            register_architecture, resolve_hyperparameters)
 
 # Built-in architectures. Importing each module registers it.
-from parrot.architectures import brnn, classical, cnn, composition, transformer, unet  # noqa: E402,F401
+from parrot.architectures import brnn, classical, cnn, composition, conditioned_mlp, transformer, unet  # noqa: E402,F401
+from parrot.architectures import conditioned_mlp_blend  # noqa: E402,F401
 
 # Architectures for matrix data live with the rest of the matrix code
 import parrot.matrices.architectures  # noqa: E402,F401

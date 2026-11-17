@@ -717,7 +717,8 @@ def prepare_training_run(args: argparse.Namespace, program_name: str, n_folds: i
         raise ValueError("--uncertainties applies to regression only: the SDs are of the values' measurement errors")
     task = Task(args.datatype, number_of_classes(args), width=args.matrix_width, symmetric=args.symmetric,
                 uncertainties=args.uncertainties, regression_loss=args.regression_loss or 'auto',
-                huber_delta=args.huber_delta if args.huber_delta is not None else 1.0)
+                huber_delta=args.huber_delta if args.huber_delta is not None else 1.0,
+                target_names=getattr(args, 'target_names', None))
     nardini.check_task(encoder, task)
 
     arguments.check_positive(args.epochs, 'Number of epochs')
@@ -829,6 +830,8 @@ def describe_data(run: TrainingRun) -> str:
     predicted = DATATYPE_DESCRIPTIONS[task.datatype]
     if task.is_classification:
         predicted = f'classification into {task.num_classes} classes, {predicted}'
+    elif task.is_dual_target:
+        predicted = f'joint regression, two values per sequence ({", ".join(task.target_names or ())})'
     elif task.uncertainties:
         predicted = f'regression with uncertainties, {predicted}'
     else:

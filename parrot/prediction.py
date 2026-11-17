@@ -245,6 +245,8 @@ def output_to_prediction(output: np.ndarray, task: Task, probabilistic: bool = F
         probability of each class (a last dimension of length num_classes).
     """
 
+    if task.is_dual_target:
+        return output
     if not task.is_classification:
         return output[..., 0]
     if probabilistic:

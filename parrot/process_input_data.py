@@ -14,6 +14,7 @@ https://github.com/idptools/parrot
 Licensed under the MIT license.
 """
 
+import csv
 import functools
 import math
 import re
@@ -141,7 +142,8 @@ def read_tsv_raw(tsvfile: str, delimiter: str | None = None) -> list[list[str]]:
     return lines
 
 
-def parse_lines(lines: list[list[str]], datatype: str, uncertainties: bool = False) -> list[Sample]:
+def parse_lines(lines: list[list[str]], datatype: str, uncertainties: bool = False,
+                num_targets: int = 1) -> list[Sample]:
     """Convert the fields of each datafile line into [id, sequence, value(s)] (with uncertainties, then the SD(s))
 
     For residue-mapped data, individual residue values may be 'nan' to mark a
@@ -155,6 +157,8 @@ def parse_lines(lines: list[list[str]], datatype: str, uncertainties: bool = Fal
         'residues' (a value per residue) or 'sequence' (a single value)
     uncertainties : bool, optional
         True if every value is written with its SD, as 'value,SD' (see parse_line())
+    num_targets : int, optional
+        2 opts into paired sequence targets; the default retains scalar parsing.
 
     Returns
     -------
@@ -179,14 +183,14 @@ def parse_lines(lines: list[list[str]], datatype: str, uncertainties: bool = Fal
     data: list[Sample] = []
     for line_number, fields in enumerate(lines, start=1):
         try:
-            data.append(parse_line(fields, datatype, uncertainties))
+            data.append(parse_line(fields, datatype, uncertainties, num_targets))
         except ValueError as error:
             message = f"Data line {line_number} is not valid {datatype}-mapped data: {error}\n  {' '.join(fields)}"
             raise parrot_exceptions.IOExceptionParrot(message) from error
     return data
 
 
-def parse_line(fields: list[str], datatype: str, uncertainties: bool = False) -> Sample:
+def parse_line(fields: list[str], datatype: str, uncertainties: bool = False, num_targets: int = 1) -> Sample:
     """Convert the fields of one datafile line into [id, sequence, value(s)] (with uncertainties, then the SD(s))
 
     With uncertainties, every value is written as 'value,SD' (e.g. '3.21,0.15'),
@@ -201,6 +205,8 @@ def parse_line(fields: list[str], datatype: str, uncertainties: bool = False) ->
         'residues' (a value per residue) or 'sequence' (a single value)
     uncertainties : bool, optional
         True if every value is written with its SD
+    num_targets : int, optional
+        1 (default), or 2 for paired sequence values without uncertainties.
 
     Returns
     -------
@@ -221,6 +227,12 @@ def parse_line(fields: list[str], datatype: str, uncertainties: bool = False) ->
         raise ValueError(f'expected an ID, a sequence and its value(s), but found {len(fields)} column(s)')
 
     sequence_id, sequence, values = fields[0], fields[1], fields[2:]
+    if num_targets != 1:
+        if num_targets != 2 or datatype != 'sequence' or uncertainties:
+            raise ValueError('Two targets require sequence regression without uncertainties')
+        if len(values) != 2:
+            raise ValueError(f'expected two target values per sequence but found {len(values)}')
+        return [sequence_id, sequence, np.array([parse_sequence_value([value]) for value in values])]
     if uncertainties:
         values, sds = split_uncertainties(values)
     elif any(UNCERTAINTY_SEPARATOR in value for value in values):
@@ -369,6 +381,33 @@ def parse_sequence_value(values: list[str]) -> float:
     return value
 
 
+def read_paired_csv(path: str, task: Task, exclude_seq_id: bool) -> list[list[str]] | None:
+    """Read a headered CSV for paired regression; preserve whitespace files with a .csv suffix."""
+    try:
+        with open(path, encoding=TEXT_ENCODING, newline='') as handle:
+            rows = [[cell.strip() for cell in row] for row in csv.reader(handle, strict=True)
+                    if any(cell.strip() for cell in row) and not row[0].lstrip().startswith('#')]
+    except csv.Error as error:
+        raise parrot_exceptions.IOExceptionParrot(f'Invalid paired-target CSV: {error}') from error
+    if not rows or len(rows[0]) == 1:
+        return None
+    header = [name.casefold() for name in rows[0]]
+    if len(set(header)) != len(header) or any(not name for name in header):
+        raise parrot_exceptions.IOExceptionParrot('Paired-target CSV needs distinct, nonempty column names')
+    names = ['sequence', *(name.casefold() for name in task.target_names or ())]
+    if any(name not in header for name in names):
+        raise parrot_exceptions.IOExceptionParrot('Paired-target CSV requires columns: ' + ', '.join(names))
+    columns = [header.index(name) for name in names]
+    lines = []
+    for number, row in enumerate(rows[1:], start=1):
+        if len(row) != len(header):
+            raise parrot_exceptions.IOExceptionParrot(f'CSV data row {number} has {len(row)} columns; '
+                                                      f'expected {len(header)}')
+        name = '' if exclude_seq_id else row[header.index('id')] if 'id' in header else f'row_{number}'
+        lines.append([name, *(row[index] for index in columns)])
+    return lines
+
+
 def parse_file(tsvfile: str, task: Task, exclude_seq_id: bool = False, ignore_warnings: bool = False,
                matrix_file: str | None = None) -> list[Sample]:
     """Parse a datafile containing sequences and values
@@ -381,6 +420,10 @@ def parse_file(tsvfile: str, task: Task, exclude_seq_id: bool = False, ignore_wa
     given the value 'nan'; it is ignored when training and evaluating. For a
     task with uncertainties, every value is written as 'value,SD' (see
     parse_line()).
+
+    Paired regression also accepts a .csv file with a header naming
+    ``sequence`` and both ``task.target_names`` columns. An optional ``ID``
+    column supplies sequence IDs; otherwise row IDs are generated.
 
     Parameters
     ----------
@@ -423,7 +466,11 @@ def parse_file(tsvfile: str, task: Task, exclude_seq_id: bool = False, ignore_wa
     if task.is_matrix != (matrix_file is not None):
         raise ValueError('A matrix file is needed for matrix data, and only for matrix data')
 
-    lines = read_tsv_raw(tsvfile)
+    csv_lines = (read_paired_csv(tsvfile, task, exclude_seq_id)
+                 if task.is_dual_target and str(tsvfile).lower().endswith('.csv') else None)
+    lines = csv_lines if csv_lines is not None else read_tsv_raw(tsvfile)
+    if csv_lines is not None:
+        exclude_seq_id = False  # The CSV header already determined the ID column.
     if not lines:
         raise parrot_exceptions.IOExceptionParrot(f'Datafile {tsvfile} contains no data lines')
 
@@ -443,7 +490,7 @@ def parse_file(tsvfile: str, task: Task, exclude_seq_id: bool = False, ignore_wa
                         f'its value(s) (no ID, as --exclude-seq-id says), but found {len(line)} column(s)\n  '
                         + ' '.join(line))
                 line.insert(0, '')
-        data = parse_lines(lines, task.datatype, task.uncertainties)
+        data = parse_lines(lines, task.datatype, task.uncertainties, 2 if task.is_dual_target else 1)
 
     # The warnings run before class labels are converted, because they read missing labels as NaN
     if not ignore_warnings:
@@ -712,6 +759,11 @@ def pad_targets(targets: list[Any], task: Task, padded_length: int, names: list[
     if not task.per_residue:
         if task.is_classification:
             return torch.LongTensor(targets)
+        if task.is_dual_target:
+            array = np.array(targets, dtype=float)
+            if array.shape != (len(targets), 2) or not np.isfinite(array).all():
+                raise ValueError('Two finite target values are required per sequence')
+            return torch.FloatTensor(array)
         if task.uncertainties:
             return torch.FloatTensor(np.array(targets, dtype=float))
         return torch.FloatTensor([[target] for target in targets])

@@ -68,6 +68,19 @@ def search_options() -> argparse.ArgumentParser:
                        help='score each configuration by k-fold cross-validation over the training and validation '
                             'data, instead of on the validation set (about k times slower; for small datasets). '
                             'Folds keep identical sequences together, and with --split kmer or mmseqs similar ones too')
+    group.add_argument('--nested-cv', type=int, default=None, metavar='OUTER_FOLDS',
+                       help='opt in to nested group CV accuracy estimation, then refit on all rows; '
+                            '--cv-folds sets inner folds (default 3 in this mode)')
+    group.add_argument('--cv-repeats', type=int, default=1, metavar='N',
+                       help='independent outer-fold assignments for --nested-cv (default 1)')
+    group.add_argument('--group-file', default=None, metavar='FILE',
+                       help='nested CV: one group label per input data row; use --split groups, or merge these '
+                            'groups with --split random/kmer/mmseqs')
+    group.add_argument('--jaccard-k', type=int, default=None, metavar='K',
+                       help='nested --split jaccard: distinct k-mer length (default 3; range 1 to 8)')
+    group.add_argument('--jaccard-threshold', type=float, default=None, metavar='FRACTION',
+                       help='nested --split jaccard: minimum binary k-mer Jaccard similarity linking two '
+                            'sequences (default 0.3); groups are full connected components')
     return options
 
 
@@ -101,6 +114,16 @@ def run() -> None:
     arguments.print_header(PROGRAM_NAME, args.silent)
     n_trials = check_search_arguments(args)
     training_options = training_parser.training_options_from_args(args)
+    if args.nested_cv is not None:
+        from parrot.scripts.nested_cv import run_nested_cv
+        run_nested_cv(args, n_trials, training_options)
+        return
+    if args.cv_repeats != 1 or args.group_file is not None:
+        raise ValueError('--cv-repeats and --group-file require --nested-cv')
+    if args.architecture == 'conditioned_mlp_blend':
+        from parrot.scripts import conditioned_blend
+        conditioned_blend.run(args, PROGRAM_NAME, training_options, n_trials=n_trials)
+        return
     output_prefix = os.path.splitext(os.path.abspath(common.network_path(args.output_network)))[0]
     checkpoint_path, log_path = training_artifacts.artifact_paths(args, output_prefix)
     args._checkpoint_path = checkpoint_path
@@ -366,6 +389,9 @@ def check_search_arguments(args: argparse.Namespace) -> int:
         raise ValueError(f'--reduction-factor must be at least 2, got {args.reduction_factor}')
     if args.cv_folds is not None and args.cv_folds < 2:
         raise ValueError(f'--cv-folds must be at least 2, got {args.cv_folds}')
+    if ((args.jaccard_k is not None or args.jaccard_threshold is not None)
+            and (args.nested_cv is None or args.split != 'jaccard')):
+        raise ValueError('--jaccard-k and --jaccard-threshold require --nested-cv with --split jaccard')
     return n_trials
 
 
