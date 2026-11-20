@@ -23,6 +23,8 @@ def run(args: argparse.Namespace, program: str, options: dict[str, Any], n_trial
         raise ValueError('conditioned_mlp_blend staged fitting currently does not support epoch checkpoint/resume '
                          'or --training-log; neural and kernel fit records are saved separately')
     searching = n_trials is not None
+    if searching and args.recover_nonfinite:
+        raise ValueError('conditioned_mlp_blend optimization: locked refits do not support --recover-nonfinite')
     validated_values = training_parser.hyperparameters_from_args(args)
     folds_count = getattr(args, 'cv_folds', None) if searching else None
     run = common.prepare_training_run(args, program, n_folds=folds_count)

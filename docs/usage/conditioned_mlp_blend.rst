@@ -212,3 +212,8 @@ separately. The low-level neural-only ``parrot.train`` interface rejects this
 architecture; Python workflows can use
 ``parrot.conditioned_blending.select_recipe`` / ``fit_locked`` with explicit
 selection folds. Sequence paired regression only is supported.
+
+``parrot-optimize conditioned_mlp_blend`` rejects ``--recover-nonfinite``
+before loading data or preparing encodings: its calibration and final locked
+refits do not support recovery. Conventional split-based ``parrot-train``
+continues to support recovery during its neural training stage.

@@ -17,7 +17,7 @@ from parrot.checkpoint import load_network, save_network
 from parrot.encode_sequence import get_encoder
 from parrot.py_predictor import Predictor
 from parrot.scripts import parrot_optimize, parrot_train
-from parrot.scripts import conditioned_refit, training_parser
+from parrot.scripts import common, conditioned_refit, training_parser
 from parrot.tasks import Task
 
 from tests.test_nested_cv import command as nested_command, samples
@@ -158,6 +158,7 @@ def test_neural_component_matches_unblended_locked_fit(tmp_path):
 
 
 @pytest.mark.parametrize('program,extra', [(parrot_train, []),
+                                         (parrot_train, ['--recover-nonfinite', '2']),
                                          (parrot_optimize, ['--trials', '1', '--min-epochs', '1']),
                                          (parrot_optimize, ['--trials', '1', '--min-epochs', '1', '--cv-folds', '2'])])
 def test_ordinary_cli_staged_fit_and_predictions(tmp_path, run_cli, program, extra):
@@ -175,6 +176,20 @@ def test_ordinary_cli_staged_fit_and_predictions(tmp_path, run_cli, program, ext
     assert (tmp_path/'model_blend_selection.json').exists()
     assert 'y1 MAE' in (tmp_path/'model_performance_stats.txt').read_text()
     assert Predictor(str(tmp_path/'model.pt'), device='cpu').predict('AKDEG').shape == (2,)
+
+
+@pytest.mark.parametrize('folds', [[], ['--cv-folds', '2']])
+@pytest.mark.parametrize('recovery', [['--recover-nonfinite'], ['--recover-nonfinite', '2']])
+def test_ordinary_optimization_rejects_recovery_before_preparing_data(tmp_path, run_cli, monkeypatch, folds, recovery):
+    def unexpected(*args, **kwargs):
+        pytest.fail('Unsupported recovery must be rejected before preparing data or encodings')
+
+    monkeypatch.setattr(common, 'prepare_training_run', unexpected)
+    with pytest.raises(ValueError, match='locked refits do not support --recover-nonfinite'):
+        run_cli(parrot_optimize.main, ['parrot-optimize', 'conditioned_mlp_blend', '--input-file', 'missing.tsv',
+            '--output-network', tmp_path/'model.pt', '--split', 'random', '--regression', '--silent',
+            *folds, *recovery])
+    assert not list(tmp_path.iterdir())
 
 
 def test_nested_cli_blend_and_single_production_refit(tmp_path, run_cli, monkeypatch):
