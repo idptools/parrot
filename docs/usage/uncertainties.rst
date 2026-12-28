@@ -4,7 +4,7 @@
 
 Measured values are rarely equally reliable: some come from clean, well-replicated experiments and others from noisy ones. If each value in a regression datafile comes with an estimate of its measurement error, ``--uncertainties`` tells PARROT to take it into account. Precise values then pull the network harder than noisy ones, and PARROT also estimates how far its predictions are from the true values beyond those measurement errors, and checks that this account of the errors fits the test set.
 
-``--uncertainties`` works for sequence and residue regression, with every architecture except ``knn`` (which cannot weight its training sequences) and ``unet2d`` (matrix data, which cannot have uncertainties yet). It is given to ``parrot-train``, ``parrot-optimize`` and ``parrot-preprocess``.
+``--uncertainties`` works for sequence and residue regression, with every architecture except ``knn`` (which cannot weight its training sequences), ``unet2d`` (matrix data, which cannot have uncertainties yet), and ``conditioned_mlp`` and ``conditioned_mlp_blend`` (two values per sequence). It is given to ``parrot-train``, ``parrot-optimize`` and ``parrot-preprocess``.
 
 Datafile format
 ---------------
@@ -68,7 +68,7 @@ The model error
 
 * if the SDs are all much smaller than *s* (the network's own error swamps the measurement errors), every value counts about equally, as without ``--uncertainties``;
 * if some SDs are much larger than *s*, those values count for much less;
-* if the measurement errors alone explain the residuals, *s* is 0, and the values are weighted by 1/σ². (If some SDs are 0, *s* is kept just above 0, so no value has a variance of 0.)
+* if the measurement errors alone explain the residuals (no larger *s* makes them more likely), *s* is 0, and the values are weighted by 1/σ². (If some SDs are 0, *s* is kept just above 0, so no value has a variance of 0.)
 
 PARROT prints *s* at the end of training (in the units of the values), and records it in "_info.txt" and "_performance_stats.txt". It is useful on its own: it says how much of the error is the network's rather than the measurements'. For a new sequence, the prediction is the network's best estimate of the true value, and *s* is a rough guide to how far off it may be (rough because it is one number for every sequence, and was measured on the validation set).
 

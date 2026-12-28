@@ -88,8 +88,12 @@ class Task:
         If `datatype` is not one of VALID_DATATYPES, `num_classes` is not a
         positive integer, `width` is given for a task that is not 'matrix' or
         is not a positive integer, `symmetric` is set for a task that is not
-        a square matrix task, or `uncertainties` is set for a task that is not
-        sequence or residue regression.
+        a square matrix task, `uncertainties` is set for a task that is not
+        sequence or residue regression, `target_names` is not two different
+        names or is given for a task that is not sequence regression without
+        uncertainties, `regression_loss` is unknown or does not apply to the
+        task, or `huber_delta` is not positive and finite or is set for
+        another loss.
     """
 
     datatype: str
@@ -102,7 +106,7 @@ class Task:
     target_names: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
-        """Check the settings, raising ValueError as described above, and store num_classes and width as plain ints."""
+        """Check the settings, raising ValueError as described above, and store them as plain Python types."""
         if self.datatype not in VALID_DATATYPES:
             raise ValueError(f"Invalid datatype '{self.datatype}': must be one of {', '.join(VALID_DATATYPES)}")
 
@@ -150,6 +154,11 @@ class Task:
             raise ValueError('Huber delta must be positive and finite')
         if self.huber_delta != 1.0 and self.regression_loss != 'huber':
             raise ValueError('Huber delta only applies to the huber regression loss')
+
+        # Store plain types even if given NumPy's, which a saved network could not be loaded with
+        for name, plain_type in (('datatype', str), ('regression_loss', str), ('huber_delta', float),
+                                 ('symmetric', bool), ('uncertainties', bool)):
+            object.__setattr__(self, name, plain_type(getattr(self, name)))
 
     @property
     def loss_name(self) -> str:

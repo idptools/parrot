@@ -58,6 +58,7 @@ import os
 import shutil
 import sys
 import time
+import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -118,7 +119,8 @@ ESM2_MAX_WINDOW = 1022
 ESMC_MAX_WINDOW = 2046
 
 # Every supported model. ESM-2 embedding sizes and layers (the t<number> in each name): Lin et al. 2023, Table S1;
-# ESM C widths: the ESM Cambrian blog, and layers: EvolutionaryScale's esm package (esm/pretrained.py).
+# ESM C widths: the ESM Cambrian blog, and layers: the models built by EvolutionaryScale's esm package (checked again
+# when one is loaded).
 PLM_MODELS = {
     'esm2_t6_8M_UR50D': PLMModel(ESM2_FAMILY, 320, ESM2_MAX_WINDOW, 6),
     'esm2_t12_35M_UR50D': PLMModel(ESM2_FAMILY, 480, ESM2_MAX_WINDOW, 12),
@@ -203,6 +205,10 @@ MEAN_SUBTRACTED_CONFIG_KEY = 'mean_subtracted'
 # Embeddings from a layer before the final one (--embedding-layer) differ from the others, so they are kept in the
 # cache as <model><suffix><layer>.h5, e.g. esm2_t33_650M_UR50D.layer20.h5 (mean subtraction and context add theirs)
 LAYER_CACHE_SUFFIX = '.layer'
+
+# Embeddings of long sequences depend on the windows they are embedded in, so those made with other windows than the
+# model's default (only possible from Python) are kept in the cache as <model><suffix><window>-<overlap>.h5
+WINDOW_CACHE_SUFFIX = '.window'
 
 # Recorded in a saved network's encoding config when its embeddings came from a layer before the final one
 LAYER_CONFIG_KEY = 'layer'
@@ -463,6 +469,16 @@ class EmbeddingCache:
             if not self._lock_path.exists() and self._file_state() == state:
                 return result
 
+    def _close_readers(self) -> None:
+        """Close every handle this process has open on the file, including other caches' (they reopen it when next used)
+
+        HDF5 cannot open a file for writing while the same process has it open
+        for reading, as it does when, e.g., two Predictors share a cache.
+        """
+        for cache in list(_CACHES_WITH_READERS):
+            if cache.path == self.path:
+                cache.close()
+
     def write(self, embeddings: dict[str, np.ndarray]) -> None:
         """Add embeddings (sequence -> [length X embedding size] array, or [embedding size] vector) to the cache
 
@@ -479,7 +495,7 @@ class EmbeddingCache:
         import h5py
 
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.close()
+        self._close_readers()
         with self._lock(), h5py.File(self.path, 'a') as store:
             if 'model' not in store.attrs:
                 store.attrs['model'] = self.model_name
@@ -543,6 +559,7 @@ class EmbeddingCache:
         if self._reader is None:
             self._reader = h5py.File(self.path, 'r', locking=False)
             self._reader_state = state
+            _CACHES_WITH_READERS.add(self)
         return self._reader
 
     def _file_state(self) -> tuple[int, int]:
@@ -556,23 +573,34 @@ class EmbeddingCache:
             self._reader.close()
             self._reader = None
             self._reader_state = None
+            _CACHES_WITH_READERS.discard(self)
 
     @property
     def _lock_path(self) -> Path:
         """The lock file that marks the cache as being written: <model>.h5.lock."""
         return self.path.with_suffix('.h5.lock')
 
+    @property
+    def being_written(self) -> bool:
+        """Whether a process is writing to the cache (or crashed while it was, leaving its lock file behind)."""
+        return self._lock_path.exists()
+
     def _lock(self) -> '_CacheLock':
         """The lock to hold while writing to the cache."""
         return _CacheLock(self._lock_path)
+
+
+# Every cache in this process with its file open for reading (see EmbeddingCache._close_readers). Weak references, so
+# that a cache nothing else uses any more can still be freed
+_CACHES_WITH_READERS: 'weakref.WeakSet[EmbeddingCache]' = weakref.WeakSet()
 
 
 class InContextEmbeddingCache(EmbeddingCache):
     """On-disk store of the embeddings of fragments cut out of their full-length proteins' embeddings
 
     Embeddings live in <directory>/<cache name>.context.h5 (see
-    CONTEXT_CACHE_SUFFIX; the cache name is the model's, marked if the
-    embeddings are mean-subtracted, as PLMEncoder.cache_name gives it), apart
+    CONTEXT_CACHE_SUFFIX; the cache name is the model's, marked with the layer
+    and if mean-subtracted, as PLMEncoder.cache_name gives it), apart
     from the embeddings of sequences on their own, which are different. The
     cache is used through each fragment's sequence, like EmbeddingCache, but
     each dataset is named by the SHA-256 hash of the full-length sequence, the
@@ -692,6 +720,9 @@ class _CacheLock:
 def write_cache_readme(directory: Path, program: str) -> None:
     """Write (or rewrite) the README.md that explains an embedding cache directory
 
+    A cache file that is being written by another process is listed without its
+    contents, rather than waited for.
+
     Parameters
     ----------
     directory : Path
@@ -703,6 +734,9 @@ def write_cache_readme(directory: Path, program: str) -> None:
     total_bytes = 0
     for path in sorted(directory.glob('*.h5')):
         cache = EmbeddingCache(directory, path.stem, 0)
+        if cache.being_written:
+            rows.append(f'| `{path.name}` | {path.stem} | (was being written) | | | |')
+            continue
         embedding_size, per_residue, _ = cache.stored_layout()
         num_sequences, num_residues, num_bytes = cache.summary()
         cache.close()
@@ -857,9 +891,12 @@ class PLMEncoder(SequenceEncoder):
 
     @property
     def cache_name(self) -> str:
-        """The name of this encoder's cache files: the model, marked with the layer if it is not the final one and
-        if the embeddings are mean-subtracted."""
+        """The name of this encoder's cache files: the model, marked with the windows long sequences are embedded in if
+        they are not the default ones, with the layer if it is not the final one, and if the embeddings are
+        mean-subtracted."""
         name = self.name
+        if (self.window, self.overlap) != (self.model_info.max_window, WINDOW_OVERLAP_RESIDUES):
+            name += f'{WINDOW_CACHE_SUFFIX}{self.window}-{self.overlap}'
         if not self.final_layer:
             name += f'{LAYER_CACHE_SUFFIX}{self.layer}'
         if self.mean_subtracted:
@@ -1058,7 +1095,9 @@ class PLMEncoder(SequenceEncoder):
         if missing_in_context:
             self._embed_in_context_into_cache(missing_in_context, silent)
 
-        write_cache_readme(self.cache.directory, program)
+        # A cache that already has everything is only read, so it can be one the user cannot write to
+        if missing:
+            write_cache_readme(self.cache.directory, program)
 
     def _embed_into_cache(self, sequences: list[str], silent: bool) -> None:
         """Embed sequences in groups, writing each group to the cache as it finishes

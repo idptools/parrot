@@ -328,6 +328,19 @@ def test_confusion_matrix(tmp_path, captured_figures):
     np.testing.assert_array_equal(heatmap_values, [[1, 0, 0], [0, 1, 1], [0, 0, 1]])
 
 
+def test_confusion_matrix_writes_large_counts_in_full(tmp_path, captured_figures, monkeypatch):
+    monkeypatch.setattr(figures, 'confusion_counts', lambda *arguments: np.array([[1233333, 0], [1, 20]]))
+    figures.plot_confusion_matrix(np.array([0]), np.array([0]), 2, str(tmp_path / 'cm.png'))
+    assert [text.get_text() for text in captured_figures[-1].axes[0].texts] == ['1233333', '0', '1', '20']
+
+
+def test_precision_recall_area_of_an_absent_class_is_undefined(tmp_path, captured_figures):
+    probabilities = np.array([[0.7, 0.2, 0.1], [0.2, 0.7, 0.1], [0.6, 0.3, 0.1]])
+    figures.plot_precision_recall_curve(np.array([0, 1, 0]), probabilities, str(tmp_path / 'pr.png'))
+    labels = [text.get_text() for text in captured_figures[-1].axes[0].get_legend().get_texts()]
+    assert labels[-1] == 'Class 2 (area nan)'
+
+
 def test_confusion_counts():
     counts = metrics.confusion_counts(np.array([0, 1, 2, 2]), np.array([0, 1, 2, 1]), 3)
     np.testing.assert_array_equal(counts, [[1, 0, 0], [0, 1, 1], [0, 0, 1]])
@@ -364,6 +377,14 @@ def test_metrics_probabilistic_classification():
     assert scores['Area under ROC'] == 1.0
     assert scores['Area under Precision-Recall curve'] == 1.0
     assert scores['Accuracy'] == 1.0
+
+
+def test_roc_area_of_one_class_is_undefined_without_a_warning(recwarn):
+    # Each test sequence's own metrics (_per_protein_metrics.tsv) have only one class
+    scores = metrics.performance_metrics([np.asarray(1)], [np.array([0.2, 0.8])], Task('sequence', 2),
+                                         probabilistic=True)
+    assert np.isnan(scores['Area under ROC'])
+    assert not [warning for warning in recwarn.list if 'y_true' in str(warning.message)]
 
 
 def test_metrics_residue_classification():
@@ -541,3 +562,16 @@ def test_report_test_results_optional_outputs(tmp_path):
                                   include_figs=False, write_stats=False)
 
     assert os.listdir(tmp_path) == ['net_predictions.tsv']
+
+
+def test_evaluation_tables_name_sequences_without_ids_and_use_unix_line_endings(tmp_path):
+    prefix = str(tmp_path / 'net')
+    labeled = make_labeled(Task('sequence', 1))
+    labeled.names = ['', '', '']
+    reporting.report_test_results(labeled, Task('sequence', 1), prefix)
+
+    predictions = [line.split()[0] for line in read_lines(prefix + '_predictions.tsv')]
+    table = (tmp_path / 'net_per_protein_metrics.tsv').read_bytes()
+    names = [line.split('\t')[0] for line in table.decode().splitlines()[1:]]
+    assert names == ['test0', 'test1', 'test2'] and set(names) <= {name.split('_')[0] for name in predictions}
+    assert b'\r' not in table and b'\r' not in (tmp_path / 'net_length_metrics.tsv').read_bytes()

@@ -7,6 +7,7 @@ smallest real ESM-2 model, and is skipped unless its weights are already
 downloaded (tests never download anything).
 """
 
+import importlib.metadata
 import importlib.util
 import inspect
 import io
@@ -166,6 +167,51 @@ def test_cache_rejects_a_different_model(tmp_path):
 
     with pytest.raises(ValueError, match='different model'):
         plm.EmbeddingCache(tmp_path, 'esm2_t12_35M_UR50D', 480).write({'EF': np.zeros((2, 480))})
+
+
+def test_two_caches_in_one_process_can_share_a_file(tmp_path):
+    # As two Predictors given the same embedding_cache do: each keeps the file open for reading
+    first, second = (plm.EmbeddingCache(tmp_path, MODEL, EMBEDDING_SIZE) for _ in range(2))
+    first.write({'ACD': fake_embedding('ACD')})
+    first.get('ACD')
+    second.write({'EF': fake_embedding('EF')})
+    second.get('EF')
+    first.write({'GH': fake_embedding('GH')})
+
+    for cache in (first, second):
+        assert cache.missing(['ACD', 'EF', 'GH']) == []
+        np.testing.assert_array_equal(cache.get('EF'), fake_embedding('EF'))
+
+
+def test_a_complete_cache_is_only_read(fake_plm, tmp_path):
+    encoder = plm.PLMEncoder(MODEL)
+    encoder.use_cache(tmp_path)
+    encoder.prepare(['ACD'], 'first command', silent=True)
+    readme = (tmp_path / 'README.md').read_bytes()
+
+    encoder.prepare(['ACD'], 'second command', silent=True)
+
+    assert (tmp_path / 'README.md').read_bytes() == readme
+
+
+def test_a_lock_left_on_another_models_cache_does_not_stop_a_run(fake_plm, tmp_path, monkeypatch):
+    monkeypatch.setattr(plm, 'CACHE_WAIT_SECONDS', 0.3)
+    other = 'esm2_t12_35M_UR50D'
+    plm.EmbeddingCache(tmp_path, other, 480).write({'ACD': np.zeros((3, 480), dtype=np.float16)})
+    (tmp_path / f'{other}.h5.lock').write_text('pid 1\n')
+    encoder = plm.PLMEncoder(MODEL)
+    encoder.use_cache(tmp_path)
+
+    encoder.prepare(['ACD'], 'a command', silent=True)
+
+    readme = (tmp_path / 'README.md').read_text()
+    assert f'| `{other}.h5` | {other} | (was being written) |' in readme and f'`{MODEL}.h5`' in readme
+
+
+def test_other_windows_have_their_own_cache_file():
+    assert plm.PLMEncoder(MODEL).cache_name == MODEL
+    assert plm.PLMEncoder(MODEL, window=1022, overlap=256).cache_name == MODEL
+    assert plm.PLMEncoder(MODEL, window=50, overlap=10).cache_name == f'{MODEL}.window50-10'
 
 
 def test_cache_writer_waits_for_another_writer(tmp_path, capsys):
@@ -795,12 +841,38 @@ def test_real_esm2_model(monkeypatch):
     np.testing.assert_allclose(earlier.astype(np.float32), hidden_states[3][0, 1:21].numpy(), rtol=1e-3, atol=1e-3)
 
 
+def esm_package_release() -> tuple[int, ...]:
+    """The installed esm package's release numbers, e.g. (3, 5, 1) for '3.5.1'
+
+    Returns
+    -------
+    tuple of int
+        Empty if the version cannot be read, which includes Meta's fair-esm
+        shadowing EvolutionaryScale's esm under the same import name.
+    """
+    try:
+        release = re.match(r'\d+(\.\d+)*', importlib.metadata.version('esm'))
+    except importlib.metadata.PackageNotFoundError:
+        return ()
+    return tuple(int(part) for part in release.group().split('.')) if release is not None else ()
+
+
 def esmc_available() -> bool:
     """True if EvolutionaryScale's esm package is installed and ESM C 300M is already downloaded."""
     if importlib.util.find_spec('esm') is None or importlib.util.find_spec('esm.pretrained') is None:
         return False
     from huggingface_hub import try_to_load_from_cache
-    weights = try_to_load_from_cache('EvolutionaryScale/esmc-300m-2024-12', 'data/weights/esmc_300m_2024_12_v0.pth')
+    release = esm_package_release()
+    if not release:
+        return False
+    # esm 3.5 moved ESM C's weights from EvolutionaryScale's own data root onto the Hugging Face Hub, so which
+    # repository has to be cached depends on the installed esm. test_real_esmc_model runs with HF_HUB_OFFLINE=1,
+    # so checking the wrong one makes the test fail to load the model instead of skipping.
+    if release >= (3, 5):
+        weights = try_to_load_from_cache('biohub/ESMC-300M', 'model.safetensors')
+    else:
+        weights = try_to_load_from_cache('EvolutionaryScale/esmc-300m-2024-12',
+                                         'data/weights/esmc_300m_2024_12_v0.pth')
     return isinstance(weights, str)
 
 

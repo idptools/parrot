@@ -51,3 +51,11 @@ def test_task_is_immutable_and_hashable():
     with pytest.raises(AttributeError):
         task.num_classes = 3
     assert {task: 'ok'}[Task('sequence', 2)] == 'ok'
+
+
+def test_task_stores_plain_types():
+    # Networks are loaded with weights_only=True, which refuses NumPy's types
+    huber = Task(np.str_('sequence'), 1, regression_loss=np.str_('huber'), huber_delta=np.float64(0.5))
+    assert [type(value) for value in (huber.datatype, huber.regression_loss, huber.huber_delta)] == [str, str, float]
+    assert type(Task('matrix', 1, symmetric=np.bool_(True)).symmetric) is bool
+    assert type(Task('sequence', 1, uncertainties=np.bool_(True)).uncertainties) is bool

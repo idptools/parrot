@@ -16,7 +16,13 @@ import torch
 from parrot.devices import cpu_copy
 
 AMP_MODES = ('off', 'auto', 'float16', 'bfloat16')
-MAX_SCALE_RETRIES = 8
+
+# How many times one batch's loss scale may be halved before training gives up. A fresh GradScaler starts at
+# 65536, and because no batch is ever skipped the backoff has to reach whatever scale that batch needs: residue
+# CNN, transformer, U-Net, composition and unet2d fits all need thirteen halvings (65536 -> 8) on their first
+# FP16 batch. Sixteen retries reach a scale of 1, so the limit is FP16's own range rather than an arbitrary
+# budget, and each retry only replays a single batch.
+MAX_SCALE_RETRIES = 16
 
 
 def validate_amp_architecture(architecture: str, mode: str) -> None:
@@ -60,6 +66,7 @@ class TrainingPrecision:
         self.scale_retries = 0
 
     def autocast(self) -> Any:
+        """Context manager for the network's forward pass; it does nothing when mixed precision is off."""
         return nullcontext() if self.dtype is None else torch.autocast('cuda', dtype=self.dtype)
 
     def validate_architecture(self, architecture: str) -> None:
@@ -67,10 +74,23 @@ class TrainingPrecision:
         validate_amp_architecture(architecture, 'off' if self.dtype is None else 'auto')
 
     def state_dict(self) -> dict[str, Any]:
+        """The number type, loss scaler and count of scaling retries, for a checkpoint."""
         return {'dtype': str(self.dtype), 'scaler': self.scaler.state_dict() if self.scaler is not None else None,
                 'scale_retries': self.scale_retries}
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
+        """Continue from a state saved with `state_dict`.
+
+        Parameters
+        ----------
+        state : dict[str, Any]
+            The saved state.
+
+        Raises
+        ------
+        ValueError
+            If it was saved with another number type.
+        """
         if state['dtype'] != str(self.dtype):
             raise ValueError('AMP dtype changed since the checkpoint; resume on a compatible GPU with the same dtype')
         if self.scaler is not None:
@@ -107,6 +127,13 @@ class BatchReplay:
         self.device = device
 
     def restore(self, network: torch.nn.Module) -> None:
+        """Put the network's buffers and the random generators back as they were before the batch.
+
+        Parameters
+        ----------
+        network : torch.nn.Module
+            The network to restore.
+        """
         with torch.no_grad():
             for name, buffer in network.named_buffers():
                 buffer.copy_(self.buffers[name])

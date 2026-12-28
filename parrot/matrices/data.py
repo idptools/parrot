@@ -26,6 +26,8 @@ https://github.com/idptools/parrot
 Licensed under the MIT license.
 """
 
+import zipfile
+import zlib
 from collections import Counter
 from typing import Any
 
@@ -42,6 +44,9 @@ MAX_IDS_LISTED = 5
 # rounding when the map was computed or written
 SYMMETRY_RELATIVE_TOLERANCE = 1e-6
 SYMMETRY_ABSOLUTE_TOLERANCE = 1e-9
+
+# What reading a file that is not a complete .npz archive can raise (one that is empty, cut short or corrupted)
+UNREADABLE_ARCHIVE_ERRORS = (OSError, ValueError, EOFError, zipfile.BadZipFile, zlib.error)
 
 # NumPy dtype kinds of the values a matrix may hold: booleans, signed and unsigned integers, and floats
 REAL_NUMBER_KINDS = 'biuf'
@@ -72,7 +77,7 @@ def read_matrix_file(path: str) -> dict[str, np.ndarray]:
     """
     try:
         loaded = np.load(path, allow_pickle=False)
-    except (OSError, ValueError) as error:
+    except UNREADABLE_ARCHIVE_ERRORS as error:
         raise IOExceptionParrot(f'Cannot read the matrix file {path} as a NumPy .npz archive: {error}') from error
     if not isinstance(loaded, np.lib.npyio.NpzFile):
         raise IOExceptionParrot(f'The matrix file {path} holds a single array, not a .npz archive with one matrix '
@@ -81,7 +86,7 @@ def read_matrix_file(path: str) -> dict[str, np.ndarray]:
     with loaded as archive:
         try:
             return {name: archive[name] for name in archive.files}
-        except (OSError, ValueError) as error:
+        except UNREADABLE_ARCHIVE_ERRORS as error:
             raise IOExceptionParrot(f'Cannot read the matrices in the matrix file {path} ({error}); each must be an '
                                     'array of numbers, as numpy.savez writes from NumPy arrays') from error
 

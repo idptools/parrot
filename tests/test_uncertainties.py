@@ -158,6 +158,19 @@ def test_model_error_is_zero_when_the_sds_explain_the_residuals():
     assert fit_model_error(residuals, 2 * sds) == 0.0
 
 
+def test_model_error_is_not_fooled_by_one_precise_value_predicted_well():
+    # The likelihood has a second, much lower peak at s = 0, where only the precise value fits well
+    residuals = np.array([0.001] + [10.0, -10.0] * 25)
+    sds = np.array([0.01] + [1.0] * 50)
+
+    fitted = fit_model_error(residuals, sds)
+
+    grid = np.linspace(0, 20, 20_001)
+    variances = sds[None] ** 2 + grid[:, None] ** 2
+    most_likely = grid[np.argmin(np.sum(np.log(variances) + residuals[None] ** 2 / variances, axis=1))]
+    assert fitted == pytest.approx(most_likely, abs=0.002) and fitted > 9
+
+
 def test_model_error_of_exact_values_is_their_root_mean_squared_residual():
     residuals = np.array([0.1, -0.3, 0.2, 0.4])
     assert fit_model_error(residuals, np.zeros(4)) == pytest.approx(np.sqrt(np.mean(residuals ** 2)), rel=1e-9)

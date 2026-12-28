@@ -82,6 +82,14 @@ features to every residue:
     parrot-train cnn --input-file data.tsv --output-network network.pt --split kmer -d residues --regression --encode esm2_t12_35M_UR50D
     parrot-train brnn --input-file data.tsv --output-network network.pt --split kmer -d sequence --regression --encode onehot+nardini
 
+Learn two related values per sequence (e.g. solubility in two buffers), from a
+datafile of '<ID> <sequence> <first value> <second value>' lines. The second
+prediction is conditioned on the first; conditioned_mlp_blend also fits
+kernel models and blends them with the network:
+
+    parrot-train conditioned_mlp --input-file paired.tsv --output-network paired.pt --split kmer --regression --target-names PBS Triton
+    parrot-train conditioned_mlp_blend --input-file paired.tsv --output-network blended.pt --split kmer --regression --target-names PBS Triton
+
 Learn a matrix for each sequence (e.g. a contact map) with a 2D U-Net:
 
     parrot-train unet2d --input-file data.tsv --output-network network.pt --split kmer --regression --matrix-file maps.npz --symmetric
@@ -239,6 +247,12 @@ For a small dataset, score each configuration by 5-fold cross-validation
 rather than on a single validation set (about 5 times slower):
 
     parrot-optimize composition --input-file data.tsv --output-network network.pt --split kmer -d sequence --regression --cv-folds 5
+
+Estimate how accurate the whole search is, by nested cross-validation, then
+train the final network on every sequence. --split says which sequences are kept
+in one fold (here, those that share many 3-mers); this trains many networks:
+
+    parrot-optimize composition --input-file data.tsv --output-network network.pt --split jaccard -d sequence --regression --nested-cv 3 --cv-folds 3 --trials 10
 
 Fix a cosine schedule and finite checks for all trials while searching the
 initial rate and architecture. Schedule state continues across stages, using

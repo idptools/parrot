@@ -208,7 +208,18 @@ test reports and predictions describe the combined model.
 
 Epoch checkpoint/resume and ``--training-log`` are currently unsupported for
 this staged architecture. Neural/kernel selection and refit records are saved
-separately. The low-level neural-only ``parrot.train`` interface rejects this
+separately:
+
+* ``<network>_blend_selection.json``: the selected neural and kernel settings and
+  blend weights.
+* ``<network>_neural_train_val_loss.png`` (``parrot-train --include-figs``): the
+  neural network's training and validation loss per epoch.
+* ``<network>_hyperparameter_trials.tsv``, ``<network>_inner_training_history.tsv``
+  and ``<network>_refit_training_history.tsv`` (``parrot-optimize``): every trial of
+  the search, the epochs of its inner fits, and those of the final refit.
+
+``<network>_info.txt`` describes the run as for every architecture, and gives each
+target's kernel settings and blend weights. The low-level neural-only ``parrot.train`` interface rejects this
 architecture; Python workflows can use
 ``parrot.conditioned_blending.select_recipe`` / ``fit_locked`` with explicit
 selection folds. Sequence paired regression only is supported.

@@ -50,6 +50,9 @@ from parrot.tools import kmer_similarity, mmseqs_search, splitting
 # The methods --split accepts (anything else must be a split-file)
 SPLIT_METHODS = ('mmseqs', 'kmer', 'random')
 
+# The further ways of grouping sequences that nested cross-validation offers (see nested_cv.make_groups)
+NESTED_CV_SPLIT_METHODS = ('groups', 'jaccard')
+
 # Each method's name in parrot-preprocess --split
 PREPROCESS_METHOD_NAMES = {'mmseqs': 'homology', 'kmer': 'kmer', 'random': 'random'}
 
@@ -85,6 +88,15 @@ class DataSplit:
         Sequences in the training, validation and test sets (once applied)
     criterion : str
         For 'kmer' and 'mmseqs', what counts as similar
+    saved_sets : list of 3 lists of int or None
+        The training, validation and test indices of a run being resumed,
+        used as they are instead of splitting the data again
+    saved_folds : list of [training, held-out] index lists or None
+        The cross-validation folds of a run being resumed
+    assigned_sets : list of 3 lists of int
+        The indices each set was given (once applied), saved in checkpoints
+    assigned_folds : list of [training, held-out] index lists
+        The cross-validation folds made (if any), saved in checkpoints
     """
     split_file: str | None
     method: str | None
@@ -320,7 +332,8 @@ def data_split_from_args(args: argparse.Namespace) -> DataSplit:
     """Decide how to divide the data from --split, --set-fractions and --save-splits
 
     A file named by --split is always used if it exists, even if its name is
-    also a method's.
+    also a method's. A run being resumed uses the split saved in its
+    checkpoint.
 
     Parameters
     ----------
@@ -357,8 +370,9 @@ def data_split_from_args(args: argparse.Namespace) -> DataSplit:
         return DataSplit(split_file=os.path.abspath(value), method=None, fractions=None, silent=args.silent)
 
     if value not in SPLIT_METHODS:
+        nested_only = ' (it is only for parrot-optimize --nested-cv)' if value in NESTED_CV_SPLIT_METHODS else ''
         raise ValueError(f"--split {value}: there is no file of that name, and it is not one of "
-                         f"{', '.join(SPLIT_METHODS)}")
+                         f"{', '.join(SPLIT_METHODS)}{nested_only}")
 
     fractions = tuple(args.set_fractions) if args.set_fractions is not None else pid.DEFAULT_SET_FRACTIONS
     arguments.check_set_fractions(fractions)

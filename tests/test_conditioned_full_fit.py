@@ -10,8 +10,9 @@ import torch
 from parrot import conditioned_blending as blending, conditioned_kernels as kernels, nested_cv as cv
 from parrot import process_input_data as pid
 from parrot.checkpoint import load_network
+from parrot.parrot_exceptions import IOExceptionParrot
 from parrot.py_predictor import Predictor
-from parrot.scripts import conditioned_refit, parrot_train, training_parser
+from parrot.scripts import conditioned_refit, parrot_cvsplit, parrot_train, training_parser
 from parrot.tasks import Task
 
 
@@ -74,6 +75,9 @@ def test_standalone_fit_uses_all_csv_rows_and_fixed_weights(tmp_path, run_cli, m
     assert record['recipe']['kernel_options']['kernel_search'] is False
     history = list(csv.DictReader((tmp_path/'model_training_history.tsv').open(), delimiter='\t'))
     assert len(history) == 3 and all(int(row['training_rows']) == 24 for row in history)
+    info = (tmp_path/'model_info.txt').read_text()
+    assert 'Command: parrot-train ' in info and 'Device: CPU' in info
+    assert 'Precision: float32 (TF32 turned off on NVIDIA GPUs)' in info and 'AMP dtype' not in info
     assert not (tmp_path/'model_nested_cv').exists()
     assert not (tmp_path/'model_performance_stats.txt').exists()
 
@@ -114,6 +118,22 @@ def test_paired_csv_rejects_ambiguous_or_missing_values(tmp_path, body):
     path.write_text(body)
     with pytest.raises(ValueError):
         pid.parse_file(str(path), TASK, ignore_warnings=True)
+
+
+def test_paired_csv_names_the_row_without_a_sequence(tmp_path):
+    path = tmp_path/'data.csv'
+    path.write_text('sequence,y1,y2\nAKDE,1,2\n,3,4\n')
+    with pytest.raises(IOExceptionParrot, match='CSV data row 2 has no sequence'):
+        pid.parse_file(str(path), TASK, ignore_warnings=True)
+
+
+def test_cvsplit_reads_the_same_rows_of_a_paired_csv(tmp_path, run_cli):
+    path = csv_data(tmp_path)
+    run_cli(parrot_cvsplit.main, ['parrot-cvsplit', path, tmp_path/'folds', '-k', '3', '--seed', '1'])
+    data = pid.parse_file(str(path), TASK, ignore_warnings=True)
+    held_out = [pid.read_split_file(str(tmp_path/f'folds_cv{fold}.txt'), len(data))[2] for fold in range(3)]
+    assert sorted(np.concatenate(held_out)) == list(range(len(data)))
+    assert parrot_cvsplit.datafile_sequences(str(path), False) == [row[1] for row in data]
 
 
 def test_paired_csv_uses_named_target_order_and_optional_ids(tmp_path):

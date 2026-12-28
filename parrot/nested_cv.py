@@ -26,6 +26,22 @@ from parrot.training_precision import TrainingPrecision
 
 @dataclass
 class OuterFold:
+    """One outer fold of a nested cross-validation.
+
+    Attributes
+    ----------
+    repeat, fold : int
+        Which repeat, and which of its folds, counted from 1.
+    train : np.ndarray
+        Indices of the rows the search and the final fit of this fold may use.
+    test : np.ndarray
+        Indices of the rows kept for testing.
+    inner : list[tuple[np.ndarray, np.ndarray]]
+        The training and held-out rows of each inner fold, all taken from `train`.
+    seed : int
+        Seed of this fold's search.
+    """
+
     repeat: int
     fold: int
     train: np.ndarray
@@ -36,6 +52,21 @@ class OuterFold:
 
 @dataclass
 class LockedRecipe:
+    """The settings a search chose, with which `fit_locked` trains without validation data.
+
+    Attributes
+    ----------
+    values : dict[str, HyperParameterValue]
+        The hyperparameters.
+    epochs : int
+        Epochs to train for: the median of the inner folds' best epochs (0 for an
+        architecture not trained by gradient descent).
+    learning_rates : list[float]
+        Learning rate of each epoch: the median over the inner folds.
+    inner_best_epochs : list[int]
+        The best epoch of each inner fold, counted from 1.
+    """
+
     values: dict[str, HyperParameterValue]
     epochs: int
     learning_rates: list[float]
@@ -49,7 +80,29 @@ class LockedRecipe:
 
 def group_folds(samples: np.ndarray, groups: np.ndarray, count: int,
                 rng: np.random.Generator) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Assign whole groups to balanced folds, using labels aligned to the full input."""
+    """Divide rows into folds of similar size, keeping every group in one fold.
+
+    Parameters
+    ----------
+    samples : np.ndarray
+        Indices of the rows to divide.
+    groups : np.ndarray
+        Group of every row of the datafile (not only of `samples`).
+    count : int
+        Number of folds, at least 2.
+    rng : np.random.Generator
+        Decides the order in which groups are placed.
+
+    Returns
+    -------
+    list[tuple[np.ndarray, np.ndarray]]
+        For each fold, the sorted indices of its training and held-out rows.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than two folds, or fewer groups than folds.
+    """
     samples = np.asarray(samples, dtype=int)
     if count < 2:
         raise ValueError('Group cross-validation needs at least two folds')
@@ -72,7 +125,33 @@ def group_folds(samples: np.ndarray, groups: np.ndarray, count: int,
 
 def nested_plan(groups: np.ndarray, outer_folds: int, inner_folds: int, repeats: int,
                 seed: int) -> tuple[list[OuterFold], list[tuple[np.ndarray, np.ndarray]], int]:
-    """Plan every split before training, failing early if an inner partition has too few groups."""
+    """Plan every fold before training, so that too few groups are noticed at the start.
+
+    Parameters
+    ----------
+    groups : np.ndarray
+        Group of every row of the datafile; a group is never divided.
+    outer_folds : int
+        Folds that estimate the accuracy.
+    inner_folds : int
+        Folds each search uses.
+    repeats : int
+        Times the outer folds are drawn anew.
+    seed : int
+        Seed of all folds and searches.
+
+    Returns
+    -------
+    tuple[list[OuterFold], list[tuple[np.ndarray, np.ndarray]], int]
+        The outer folds of all repeats, then the folds and the seed of the final
+        search, which uses every row. The final search's folds and seed do not
+        depend on the number of outer folds or repeats.
+
+    Raises
+    ------
+    ValueError
+        If `repeats` is below 1, or there are too few groups for the folds.
+    """
     if repeats < 1:
         raise ValueError('--cv-repeats must be at least 1')
     evaluation_seed, production_seed = np.random.SeedSequence(seed).spawn(2)
@@ -89,6 +168,30 @@ def nested_plan(groups: np.ndarray, outer_folds: int, inner_folds: int, repeats:
 
 def data_loader(data: list[pid.Sample], samples: np.ndarray, encoder: SequenceEncoder, task: Task,
                 batch_size: int, batching: str, shuffle: bool = False) -> DataLoader:
+    """Batch the given rows of the data.
+
+    Parameters
+    ----------
+    data : list[pid.Sample]
+        Every row of the datafile.
+    samples : np.ndarray
+        Indices of the rows wanted.
+    encoder : SequenceEncoder
+        Turns sequences into vectors.
+    task : Task
+        What the network predicts.
+    batch_size : int
+        Sequences per batch.
+    batching : str
+        How sequences are grouped into batches.
+    shuffle : bool
+        Whether the batches are drawn anew every epoch, as for training.
+
+    Returns
+    -------
+    DataLoader
+        The batches.
+    """
     return pid.make_dataloader(pid.SequenceDataset(data, subset=samples, encoder=encoder), task, batch_size,
                                shuffle=shuffle, batching=batching)
 
@@ -98,7 +201,49 @@ def select_recipe(data: list[pid.Sample], folds: list[tuple[np.ndarray, np.ndarr
                   n_trials: int, max_epochs: int, min_epochs: int | None, reduction_factor: int,
                   batch_size: int, batching: str, options: dict[str, Any], seed: int, trials_path: str,
                   silent: bool) -> tuple[LockedRecipe, list[dict[str, Any]]]:
-    """Tune on inner partitions and lock epochs plus a replayable LR schedule before any outer prediction."""
+    """Search hyperparameters on inner folds, and fix the epochs and learning rates to train with.
+
+    No outer test row may be in `folds`: everything chosen here is chosen before
+    those are predicted.
+
+    Parameters
+    ----------
+    data : list[pid.Sample]
+        Every row of the datafile. Rows in none of the folds are not used.
+    folds : list[tuple[np.ndarray, np.ndarray]]
+        Indices of the training and held-out rows of each inner fold.
+    encoder : SequenceEncoder
+        Turns sequences into vectors.
+    task : Task
+        What the network predicts.
+    architecture : str
+        Name of the architecture.
+    fixed : dict[str, HyperParameterValue]
+        Hyperparameters that are not searched.
+    device : torch.device
+        Where the networks train.
+    n_trials, max_epochs, min_epochs, reduction_factor : int
+        Size of the search (see
+        :class:`~parrot.hyperparameter_search.HyperparameterSearch`).
+    batch_size : int
+        Sequences per training batch.
+    batching : str
+        How sequences are grouped into batches.
+    options : dict[str, Any]
+        Further training options, such as ``training_options``.
+    seed : int
+        Seed of the search.
+    trials_path : str
+        Where the table of trials is written.
+    silent : bool
+        Whether to print nothing.
+
+    Returns
+    -------
+    tuple[LockedRecipe, list[dict[str, Any]]]
+        The chosen settings (a `BlendedRecipe` for ``conditioned_mlp_blend``), and
+        a record of every epoch of the search.
+    """
     if architecture == 'conditioned_mlp_blend':
         from parrot import conditioned_blending
         return conditioned_blending.select_recipe(data, folds, encoder, task, fixed, device, n_trials, max_epochs,
@@ -133,7 +278,47 @@ def select_recipe(data: list[pid.Sample], folds: list[tuple[np.ndarray, np.ndarr
 def fit_locked(data: list[pid.Sample], samples: np.ndarray, encoder: SequenceEncoder, task: Task,
                architecture: str, recipe: LockedRecipe, device: torch.device, batch_size: int, batching: str,
                options: dict[str, Any], seed: int) -> tuple[ParrotArchitecture, list[dict[str, Any]]]:
-    """Fit all supplied rows, without receiving validation data or selecting a best checkpoint."""
+    """Train on all of the given rows with settings that are already chosen.
+
+    There is no validation set: the network is trained for the recipe's epochs
+    and the weights of the last one are kept.
+
+    Parameters
+    ----------
+    data : list[pid.Sample]
+        Every row of the datafile.
+    samples : np.ndarray
+        Indices of the rows to train on.
+    encoder : SequenceEncoder
+        Turns sequences into vectors.
+    task : Task
+        What the network predicts.
+    architecture : str
+        Name of the architecture.
+    recipe : LockedRecipe
+        The settings, from `select_recipe`.
+    device : torch.device
+        Where the network trains.
+    batch_size : int
+        Sequences per training batch.
+    batching : str
+        How sequences are grouped into batches.
+    options : dict[str, Any]
+        Further training options, such as ``training_options``.
+    seed : int
+        Seed of the training.
+
+    Returns
+    -------
+    tuple[ParrotArchitecture, list[dict[str, Any]]]
+        The trained network, and its learning rate and training loss at every
+        epoch.
+
+    Raises
+    ------
+    NonFiniteTrainingError
+        If the loss or the weights stop being finite.
+    """
     if architecture == 'conditioned_mlp_blend':
         from parrot import conditioned_blending
         if not isinstance(recipe, conditioned_blending.BlendedRecipe):

@@ -76,7 +76,9 @@ If you like, you can also use the ``--include-figs`` flag to assess how each of 
 
     Test set: loss 0.0431, Pearson R 0.997, Spearman R 0.997
     Network saved to /home/user/parrot_examples/cv_test/network0.pt
-    Also written there: network0_info.txt, network0_predictions.tsv, network0_performance_stats.txt   
+    Also written there: network0_info.txt, network0_predictions.tsv, network0_performance_stats.txt, network0_per_protein_metrics.tsv, network0_length_metrics.tsv
+
+(The test-set line is shortened here; it also gives the mean absolute, root-mean-square and mean signed errors and R2.)
 
 Now repeat this command 9 more times, for each of the cross-validation folds. I used the ``--silent`` flag to prevent additional output to terminal, but this is totally optional.
 
@@ -124,5 +126,5 @@ Now if we want, we can use final_cvnetwork.pt to predict unlabeled sequences wit
 
 For an automated workflow that tunes within inner group folds, estimates
 accuracy on repeated outer group folds, and fits a separate final model on
-all measurements, see :doc:`nested_cross_validation`. The manual example below
+all measurements, see :doc:`nested_cross_validation`. The manual example above
 remains available for independently trained fold models.

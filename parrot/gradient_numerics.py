@@ -9,11 +9,24 @@ from torch import nn
 @torch.no_grad()
 def stable_total_norm(gradients: list[torch.Tensor], initial_norm: torch.Tensor | None = None
                       ) -> torch.Tensor:
-    """Keep the ordinary fast reduction, falling back only when it overflows.
+    """Norm of all gradients together, also when its square overflows float32.
 
-    Actual NaN/Inf entries remain errors. CPU/CUDA accumulate the fallback in
-    float64. MPS cannot use float64 tensors, so rescale on device and combine
-    the two scalar factors in Python; return that scalar as a CPU double.
+    The usual calculation is kept unless it overflows. The norm is then computed
+    in float64 or, on MPS, which has no float64, by dividing the gradients by
+    their largest value first.
+
+    Parameters
+    ----------
+    gradients : list[torch.Tensor]
+        The gradients.
+    initial_norm : torch.Tensor or None
+        Their norm, if it was already computed the usual way.
+
+    Returns
+    -------
+    torch.Tensor
+        The norm, as one number. It is NaN or infinite only if a gradient itself
+        holds such a value (or the norm is too large for float64).
     """
     norm = nn.utils.get_total_norm(gradients) if initial_norm is None else initial_norm
     if bool(torch.isfinite(norm)) or any(not bool(torch.isfinite(g).all()) for g in gradients):
@@ -33,7 +46,18 @@ def stable_total_norm(gradients: list[torch.Tensor], initial_norm: torch.Tensor 
 
 @torch.no_grad()
 def clip_with_norm(parameters: Iterable[nn.Parameter], max_norm: float, norm: torch.Tensor) -> None:
-    """Clip original gradients, including the CPU-double norm used for MPS."""
+    """Scale gradients down in place so that their norm is at most `max_norm`.
+
+    Parameters
+    ----------
+    parameters : Iterable[nn.Parameter]
+        The parameters whose gradients are clipped.
+    max_norm : float
+        The largest norm allowed.
+    norm : torch.Tensor
+        The gradients' norm, from `stable_total_norm` (on MPS, it may be a
+        float64 number on the CPU).
+    """
     parameters = list(parameters)
     coefficient = min(1., max_norm / (float(norm) + 1e-6)) if norm.dtype == torch.float64 else None
     if parameters and coefficient is not None and (parameters[0].device.type == 'mps'

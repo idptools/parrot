@@ -668,7 +668,8 @@ def output_options() -> argparse.ArgumentParser:
                             'example profiles of true and predicted values along test sequences, and for matrix '
                             'data, heatmaps of example test sequences)')
     group.add_argument('--no-stats', dest='no_stats', action='store_true',
-                       help='do not write the test-set performance statistics file')
+                       help='do not write the test-set performance statistics (_performance_stats.txt, and the tables '
+                            '_per_protein_metrics.tsv and _length_metrics.tsv)')
     group.add_argument('--verbose', '-v', action='store_true',
                        help='print every setting, and the validation loss after every epoch whenever one network is '
                             'trained epoch by epoch (parrot-train, or parrot-optimize --cv-folds once the best '

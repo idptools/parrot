@@ -238,6 +238,8 @@ def check_skew(values: np.ndarray) -> None:
     values : numpy array
         Every regression value
     """
+    if np.ptp(values) == 0:
+        return  # identical values have no skewness (SciPy would warn and give nan)
     skewness = skew(values)
     if abs(skewness) > LARGE_SKEWNESS:
         print_warning('WARNING: Dataset is skewed.',

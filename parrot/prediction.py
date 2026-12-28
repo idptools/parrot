@@ -239,10 +239,11 @@ def output_to_prediction(output: np.ndarray, task: Task, probabilistic: bool = F
     Returns
     -------
     numpy array
-        Regression: the predicted value (scalar), one value per residue, or
-        the predicted matrix. Classification: the predicted class (scalar),
-        one class per residue or per matrix cell, or, if `probabilistic`, the
-        probability of each class (a last dimension of length num_classes).
+        Regression: the predicted value (scalar), the two predicted values (for
+        two-target networks), one value per residue, or the predicted matrix.
+        Classification: the predicted class (scalar), one class per residue or
+        per matrix cell, or, if `probabilistic`, the probability of each class
+        (a last dimension of length num_classes).
     """
 
     if task.is_dual_target:

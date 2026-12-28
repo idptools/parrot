@@ -175,6 +175,13 @@ def test_ordinary_cli_staged_fit_and_predictions(tmp_path, run_cli, program, ext
     assert len(model.kernel_state['reference']) == expected_rows
     assert (tmp_path/'model_blend_selection.json').exists()
     assert 'y1 MAE' in (tmp_path/'model_performance_stats.txt').read_text()
+    # The info file is as complete as other architectures', and lists every file written
+    info = (tmp_path/'model_info.txt').read_text()
+    for entry in ('command ', 'input file SHA-256', 'PARROT version', 'optimizer ', 'y1 blend', 'test y1 MAE',
+                  'fitting time'):
+        assert f'\n{entry}' in info
+    files = [path for path in tmp_path.iterdir() if path.name.startswith('model')]
+    assert all(str(path) in info for path in files if path.name != 'model_info.txt')
     assert Predictor(str(tmp_path/'model.pt'), device='cpu').predict('AKDEG').shape == (2,)
 
 
@@ -241,6 +248,9 @@ def test_nested_cli_blend_and_single_production_refit(tmp_path, run_cli, monkeyp
     assert record['training_options']['weight_decay'] == .02
     assert record['batch'] == 8 and record['training_rows'] == 24
     assert Predictor(str(tmp_path/'retrained.pt'), device='cpu').predict('AKDEG').shape == (2,)
+    info = (tmp_path/'retrained_info.txt').read_text()
+    assert 'Command: parrot-train ' in info and 'Device: CPU' in info
+    assert 'Precision: float32 (TF32 turned off on NVIDIA GPUs)' in info and 'AMP dtype' not in info
     assert not (tmp_path/'retrained_nested_cv').exists()
     assert not (tmp_path/'retrained_performance_stats.txt').exists()
     with pytest.raises(ValueError, match='output already exists'):
@@ -267,6 +277,32 @@ def test_refit_option_is_specific_to_blended_training(program, architecture, ext
     with pytest.raises(SystemExit):
         training_parser.parse_arguments(program.build_parser(), [architecture, '--input-file', 'data.tsv',
             '--output-network', 'model.pt', '--split', 'random', '--regression', '--refit-from', 'study', *extra])
+
+
+def test_refit_accepts_the_options_of_the_new_run():
+    args = training_parser.parse_arguments(parrot_train.build_parser(), ['conditioned_mlp_blend', '--input-file',
+        'data.tsv', '--output-network', 'final.pt', '--refit-from', 'study', '--regression', '--seed', '5',
+        '--device', 'cpu', '--embedding-cache', 'cache', '-w', '-v'])
+    assert args.refit_from == 'study' and args.seed == 5
+
+
+def test_refit_error_names_every_refused_option(capsys):
+    with pytest.raises(SystemExit):
+        training_parser.parse_arguments(parrot_train.build_parser(), ['conditioned_mlp_blend', '--input-file',
+            'data.tsv', '--output-network', 'final.pt', '--refit-from', 'study', '--regression', '-e24',
+            '--kernel-search-off'])
+    assert '--epochs, --kernel-search-off cannot be combined with --refit-from' in capsys.readouterr().err
+
+
+def test_training_writes_the_learning_rate_history(tmp_path, run_cli):
+    path = tmp_path/'data.tsv'
+    path.write_text(''.join(f'{r[0]} {r[1]} {r[2][0]} {r[2][1]}\n' for r in samples()))
+    run_cli(parrot_train.main, ['parrot-train', 'conditioned_mlp_blend', '--input-file', path, '--output-network',
+        tmp_path/'model.pt', '--split', 'random', '--regression', '--epochs', '3', '--hidden-size', '8',
+        '--lr-schedule', 'exponential', '--lr-gamma', '.5', '--silent', '--seed', '824'])
+    header, *rows = (tmp_path/'model_training_history.tsv').read_text().splitlines()
+    rates = [float(row.split('\t')[header.split('\t').index('learning_rate')]) for row in rows]
+    assert rates == pytest.approx([.001, .0005, .00025])
 
 
 def test_refit_cannot_split_or_accept_an_incomplete_study(tmp_path):

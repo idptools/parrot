@@ -39,7 +39,7 @@ class ConditionedMLP(ParrotArchitecture):
         HyperParameter('dropout', float, default=0.2, help='dropout probability', minimum=0, maximum=1,
                        exclusive_maximum=True, search_range=(0, 0.5)),
         HyperParameter('target_scale_floor', float, default=0.01,
-                       help='minimum training target SD, in target units (default 0.01)', minimum=0,
+                       help='minimum training target SD, in target units', minimum=0,
                        exclusive_minimum=True),
     )
 
@@ -65,6 +65,21 @@ class ConditionedMLP(ParrotArchitecture):
         nn.init.zeros_(cast(nn.Linear, self.second_head[-1]).bias)
 
     def pooled_features(self, x: torch.Tensor, lengths: torch.Tensor | None = None) -> torch.Tensor:
+        """Summarize each sequence's encoding as a vector of fixed length.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Encoded sequences, shape ``[batch, length, input_size]``.
+        lengths : torch.Tensor or None
+            Length of each sequence; None if none of them is padded.
+
+        Returns
+        -------
+        torch.Tensor
+            The mean and standard deviation of each encoding value along the
+            sequence and the log of its length, shape ``[batch, 2 * input_size + 1]``.
+        """
         lengths = resolve_lengths(x, lengths)
         mask = padding_mask(lengths, x.shape[1]).unsqueeze(-1)
         clean = x.masked_fill(~mask, 0)
@@ -75,6 +90,19 @@ class ConditionedMLP(ParrotArchitecture):
 
     @torch.no_grad()
     def prepare_training(self, loader: DataLoader[Any]) -> None:
+        """Fit the scaling of features and targets on the training set, once.
+
+        Parameters
+        ----------
+        loader : DataLoader
+            Batches of the training set.
+
+        Raises
+        ------
+        ValueError
+            If the training set is empty, or its encodings or targets are not finite
+            or too large for float32.
+        """
         if bool(self.preprocessing_fitted):
             return
         # Merge batch moments in float64 on CPU: bounded memory and no validation/test statistics.
@@ -112,7 +140,23 @@ class ConditionedMLP(ParrotArchitecture):
         return self.predict_pooled(features)
 
     def predict_pooled(self, features: torch.Tensor) -> torch.Tensor:
-        """Apply the conditioned heads to fixed mean/SD/log-length readouts, in original target units."""
+        """Predict from features that `pooled_features` has already computed.
+
+        Parameters
+        ----------
+        features : torch.Tensor
+            Features of each sequence, shape ``[batch, 2 * input_size + 1]``.
+
+        Returns
+        -------
+        torch.Tensor
+            The two predicted values, in target units, shape ``[batch, 2]``.
+
+        Raises
+        ------
+        ValueError
+            If `prepare_training` has not run.
+        """
         if not bool(self.preprocessing_fitted):
             raise ValueError('Fit conditioned_mlp preprocessing on the training loader before prediction')
         hidden = self.trunk((features - self.feature_mean) / self.feature_scale)

@@ -83,7 +83,9 @@ This flag determines the stop condition for network training. Currently, there a
 
     Test set: loss 0.0545, Pearson R 0.998, Spearman R 0.997
     Network saved to /home/user/parrot_examples/stop_example.pt
-    Also written there: stop_example_info.txt, stop_example_predictions.tsv, stop_example_performance_stats.txt
+    Also written there: stop_example_info.txt, stop_example_predictions.tsv, stop_example_performance_stats.txt, stop_example_per_protein_metrics.tsv, stop_example_length_metrics.tsv
+
+(The test-set line is shortened here; it also gives the mean absolute, root-mean-square and mean signed errors and R2.)
 
 Training stops here because the validation loss has not improved for 20 epochs in a row since epoch 155 (the lowest), as the output says, and the network from the epoch with the lowest validation loss is kept.
 
@@ -427,7 +429,7 @@ To use a saved network, you need to create a Predictor() object. Initializing th
 
     >>> my_predictor = Predictor('/path/to/network.pt')
 
-Now we're ready to make predictions! Once a network is loaded, the time to make predictions is small (for networks trained on protein language model embeddings or NARDINI features, encoding each new sequence is the slow step; see below), so your predictor can be applied to as many sequences as you want. Just feed in amino acid sequences to the predict() function one at a time (each is converted to upper case first) and predicted values will be output as a NumPy array.
+Now we're ready to make predictions! Once a network is loaded, the time to make predictions is small (for networks trained on protein language model embeddings or NARDINI features, encoding each new sequence is the slow step; see below), so your predictor can be applied to as many sequences as you want. Just feed in amino acid sequences to the predict() function one at a time (each is converted to upper case first, unless the network was trained with an encoding file of your own that defines lower-case characters) and predicted values will be output as a NumPy array.
 
 .. code-block:: python
 

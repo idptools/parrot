@@ -10,7 +10,7 @@ PARROT needs Python 3.11 or newer. It is available through GitHub or the Python 
 
 	$ pip install idptools-parrot
 
-**PARROT2 has not yet been released.** These pages describe PARROT2 (version 2.0.0.dev0), which is developed on the ``parrot2`` branch on GitHub. Until it is released, ``pip install idptools-parrot`` installs the latest release of PARROT 1 (1.7.5), and a clone of the repository gives PARROT 1 unless you run ``git checkout parrot2`` before installing it. To install PARROT2 directly from GitHub, run ``pip install "git+https://github.com/idptools/parrot.git@parrot2"`` (and, for an extra such as ``plm`` below, ``pip install "idptools-parrot[plm] @ git+https://github.com/idptools/parrot.git@parrot2"``).
+**PARROT2 has not yet been released.** These pages describe PARROT2 (version 2.0.0.dev0), which is developed on the ``parrot2`` branch on GitHub. Until it is released, ``pip install idptools-parrot`` installs the latest release of PARROT 1, and a clone of the repository gives PARROT 1 unless you run ``git checkout parrot2`` before installing it. To install PARROT2 directly from GitHub, run ``pip install "git+https://github.com/idptools/parrot.git@parrot2"`` (and, for an extra such as ``plm`` below, ``pip install "idptools-parrot[plm] @ git+https://github.com/idptools/parrot.git@parrot2"``).
 
 To clone the GitHub repository and gain the ability to modify a local copy of the code, run
 

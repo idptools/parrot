@@ -8,7 +8,7 @@ How the pieces fit together
 ---------------------------
 
 * ``parrot/tasks.py`` defines ``Task``: whether data is sequence-mapped (``'sequence'``), residue-mapped (``'residues'``) or a matrix per sequence (``'matrix'``; see the last section), and the number of classes (1 for regression).
-* ``parrot/architectures/`` contains the architectures. ``base.py`` defines the ``ParrotArchitecture`` base class (including the readout most architectures end with), ``hyperparameters.py`` defines the ``HyperParameter`` declaration and the hyperparameters several architectures share, ``registry.py`` maps names to architectures and builds networks, ``layers.py`` holds shared building blocks, each neural architecture lives in its own module (``brnn.py``, ``composition.py``, ``cnn.py``, ``unet.py``, ``transformer.py``), and ``classical.py`` holds the simple scikit-learn models.
+* ``parrot/architectures/`` contains the architectures. ``base.py`` defines the ``ParrotArchitecture`` base class (including the readout most architectures end with), ``hyperparameters.py`` defines the ``HyperParameter`` declaration and the hyperparameters several architectures share, ``registry.py`` maps names to architectures and builds networks, ``layers.py`` holds shared building blocks, each neural architecture lives in its own module (``brnn.py``, ``composition.py``, ``cnn.py``, ``unet.py``, ``transformer.py``, ``conditioned_mlp.py`` and ``conditioned_mlp_blend.py``), and ``classical.py`` holds the simple scikit-learn models.
 * ``parrot/sequence_encoder.py`` defines ``SequenceEncoder``, the interface of the encoders that turn sequences into one vector per residue: ``parrot/encode_sequence.py`` holds the per-amino-acid tables (one-hot, biophysics, or a user file), ``parrot/plm.py`` the protein language models and ``parrot/nardini.py`` the NARDINI+ features. An architecture only sees the length of the vectors (``input_size``), so it works with every encoding.
 * ``parrot/process_input_data.py`` reads datafiles, splits them into sets and pads sequences into batches.
 * ``parrot/train_network.py`` trains networks (and fits the classical models); ``parrot/prediction.py`` runs trained networks; ``parrot/metrics.py``, ``parrot/figures.py`` and ``parrot/reporting.py`` measure, plot and write how a network performs; ``parrot/checkpoint.py`` saves and loads networks.
@@ -45,7 +45,9 @@ Two optional class attributes cover models that do not fit the default pattern: 
 
 A third, ``supports_uncertainties`` (default ``True``), says whether the architecture can be trained on regression values with uncertainties (``--uncertainties``; see "Values with uncertainties"). A network trained by gradient descent needs nothing extra for this: the loss and the model error are handled outside the architecture, and the model error is kept in a buffer the base class creates. A model fitted in one step must weight its training values (``ClassicalModel.fit`` passes ``sample_weights()`` to its scikit-learn estimator), so set it to ``False`` for an estimator that cannot take sample weights, as ``knn`` does; its subcommand then does not offer ``--uncertainties``.
 
-Two optional class methods tell ``parrot-optimize`` what not to search. ``unused_hyperparameters(task, input_size)`` returns the hyperparameters that have no effect for a task and encoding, each with the reason, which the search reports and leaves out (e.g. ``composition``'s window for sequence data). ``inactive_hyperparameters(values)`` returns those that have no effect given the values of the others (e.g. the SVM's ``relative_gamma`` with a linear kernel); the search gives them their default, so configurations that differ only in them are tried once. By default both are empty.
+A fourth, ``supports_dual_targets`` (default ``False``), marks architectures that predict two values per sequence (``Task.target_names``), for which ``forward`` returns ``[batch, 2]``; ``conditioned_mlp.py`` is the example to follow. An architecture that needs statistics of the training set before training starts (e.g. to standardize its features) can also override ``prepare_training(self, loader)``, which is called once with the training data and by default does nothing.
+
+Two optional class methods tell ``parrot-optimize`` what not to search. ``unused_hyperparameters(task, input_size)`` returns the hyperparameters that have no effect for a task and encoding, each with the reason, which the search reports and leaves out (e.g. ``composition``'s window for sequence data). ``inactive_hyperparameters(values)`` returns those that have no effect given the values of the others (e.g. the SVM's ``relative_gamma`` with a linear kernel); the search gives them their default, so configurations that differ only in them are tried once. ``parrot-train`` also notes any of them that were given. By default, ``unused_hyperparameters`` returns the readout's settings (``pooling``, ``attention_pooling`` and ``loglength_feedforward``) for residue tasks, which have no readout to pool, and ``inactive_hyperparameters`` returns ``pooling`` when attention pooling is on. An architecture that overrides either and uses the shared readout should add its own to ``super()``'s.
 
 Example
 -------
@@ -96,7 +98,7 @@ Then import the module in ``parrot/architectures/__init__.py`` next to the built
 
 .. code-block:: python
 
-    from parrot.architectures import brnn, classical, cnn, composition, my_architecture, transformer, unet  # noqa: E402,F401
+    from parrot.architectures import brnn, classical, cnn, composition, conditioned_mlp, my_architecture, transformer, unet  # noqa: E402,F401
 
 That is all. The new architecture can now be used everywhere:
 

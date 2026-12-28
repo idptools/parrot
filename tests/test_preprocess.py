@@ -492,6 +492,15 @@ def test_preprocess_groups_stay_in_one_set(run_cli, tmp_path, write_lines):
     assert all(len(sets) == 1 for sets in sets_of_protein.values())
 
 
+def test_preprocess_refuses_a_sequence_in_two_groups(run_cli, tmp_path, write_lines):
+    # The last group listed used to win, so the rest of the first group could end up in another set
+    input_file = write_lines('in.tsv', ['a MKVLA 1', 'b MKVLC 2', 'c MKVLD 3'])
+    groups_file = write_lines('groups.tsv', ['a P1', 'b P1', 'b P1', 'a P2', 'c P2'])
+    with pytest.raises(ValueError, match='lists a in two groups \\(P1 and P2\\)'):
+        run_preprocess(run_cli, input_file, tmp_path / 'out.tsv', 'sequence', 'regression', '--split', 'random',
+                       '--groups', groups_file)
+
+
 @pytest.mark.parametrize('deduplication', [[], ['--deduplicate', 'merge'], ['--deduplicate', 'first']])
 def test_preprocess_groups_stay_in_one_set_when_deduplication_removes_a_member(run_cli, tmp_path, write_lines,
                                                                                 deduplication):
@@ -700,6 +709,11 @@ def test_round_budget_requires_an_integer(run_cli, tmp_path):
     (['--nardini-scrambles', '10'], '--nardini-scrambles only applies with --encode'),
     (['--device', 'cpu'], '--device only applies with --encode'),
     (['--gpu-id', '0'], '--gpu-id only applies with --encode'),
+    (['--split', 'kmer', '--homology-evalue', '0'], '--homology-evalue must be positive'),
+    (['--split', 'kmer', '--homology-evalue', 'nan'], '--homology-evalue must be positive'),   # it linked nothing
+    (['--cb-block-size', '10'], '--cb-block-size only applies with --class-balance'),
+    (['--cb-max-fraction-removed', '0.5'], '--cb-max-fraction-removed only applies with --class-balance'),
+    (['--cb-balance-threshold', '2'], '--cb-balance-threshold only applies with --class-balance'),
 ])
 def test_preprocess_rejects_invalid_options(run_cli, tmp_path, extra_arguments, message):
     with pytest.raises((ValueError, RuntimeError), match=message):
@@ -844,7 +858,7 @@ def brute_force_best_runs(queries: list[str], criteria: kmer_similarity.KmerCrit
                     runs.append(run)
             scores = [(min(covered_by({i for i, _ in run}, k), covered_by({j for _, j in run}, k)),
                        min(len({i for i, _ in run}), len({j for _, j in run}))) for run in runs]
-            scores = [score for score in scores if score[1] >= 2]
+            scores = [score for score in scores if score[1] >= (1 if k >= 5 else 2)]
             if scores:
                 best[(q, t)] = max(scores)
     return best
@@ -852,6 +866,7 @@ def brute_force_best_runs(queries: list[str], criteria: kmer_similarity.KmerCrit
 
 @pytest.mark.parametrize('criteria', [kmer_similarity.KmerCriteria(),
                                       kmer_similarity.KmerCriteria(kmer_size=3, band_width=6, max_gap=10),
+                                      kmer_similarity.KmerCriteria(kmer_size=6),
                                       kmer_similarity.KmerCriteria(kmer_size=3, mask_low_complexity=False)])
 @pytest.mark.parametrize('batch_matches', [10 ** 9, 30])
 def test_kmer_search_matches_brute_force(monkeypatch, criteria, batch_matches):
@@ -903,6 +918,20 @@ def test_chance_of_a_run_filling_a_short_sequence_is_not_understated(residue_mat
     chance = kmer_similarity.chance_of_run(np.array([12]), np.array([residue_match]), np.array([12]),
                                            kmer_similarity.KmerCriteria(kmer_size=4))
     assert chance[0] >= residue_match ** 8 * (1 - 1e-12)
+
+
+@pytest.mark.parametrize('kmer_size', [4, 8])
+def test_kmer_search_links_sequences_sharing_one_long_word(kmer_size):
+    # The two share exactly 8 residues in a row: five 4-mers, but only one 8-mer, which used to be ignored
+    shared = 'WHCMKYFQ'
+    (match,) = kmer_similarity.KmerSearch(kmer_similarity.KmerCriteria(kmer_size=kmer_size))(
+        ['AD' + shared], [shared + 'GE'])
+    assert match.linked and match.covered == 8
+
+
+def test_kmer_criterion_says_how_many_words_must_be_shared():
+    assert 'sharing two or more 4-mers' in kmer_similarity.KmerCriteria(kmer_size=4).describe()
+    assert 'sharing one or more 8-mers' in kmer_similarity.KmerCriteria(kmer_size=8).describe()
 
 
 def test_kmer_search_with_a_loose_criterion_reports_every_linked_pair():

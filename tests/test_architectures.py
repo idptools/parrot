@@ -160,13 +160,20 @@ def test_searchable():
     ('svm', Task('sequence', 1), 20, {'kernel': 'rbf', 'relative_gamma': 2.0}, []),
     ('svm', Task('sequence', 1), 1280, {}, []),     # 'features' cannot be dipeptides, but composition is used
     ('unet2d', Task('matrix', 1, width=4), 20, {'pair_features': 'outer'}, ['pair_features']),
+    ('cnn', Task('sequence', 1), 20, {'pooling': 'max'}, ['pooling']),          # attention pooling is on by default
+    ('cnn', Task('sequence', 1), 20, {'pooling': 'max', 'attention_pooling': False}, []),
+    ('cnn', Task('residues', 1), 20, {'pooling': 'max', 'attention_pooling': False, 'loglength_feedforward': False},
+     ['pooling', 'attention_pooling', 'loglength_feedforward']),
+    ('brnn', Task('residues', 1), 20, {'attention_pooling': False}, ['attention_pooling']),
+    ('composition', Task('sequence', 1), 20, {'num_hidden_layers': 0, 'hidden_size': 7, 'dropout': 0.1},
+     ['hidden_size', 'dropout']),
 ])
 def test_settings_without_effect_are_the_changed_ones_the_network_does_not_use(architecture, task, input_size,
                                                                                 values, without_effect):
     defaults = {hyperparameter.name: hyperparameter.default for hyperparameter in architecture_class(
         architecture).hyperparameters}
     network = build_network(architecture, input_size, task, {**defaults, **values})
-    assert list(network.settings_without_effect()) == without_effect
+    assert sorted(network.settings_without_effect()) == sorted(without_effect)
 
 
 @pytest.mark.parametrize('kwargs', [

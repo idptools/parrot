@@ -81,6 +81,20 @@ def loader_generators(loaders: Sequence[DataLoader]) -> list[torch.Generator]:
 
 
 def capture_random_state(loaders: Sequence[DataLoader], device: str | torch.device) -> dict[str, Any]:
+    """Record every random generator training uses, and the settings that affect repeatability.
+
+    Parameters
+    ----------
+    loaders : Sequence[DataLoader]
+        The training and validation loaders.
+    device : str or torch.device
+        Where the network trains.
+
+    Returns
+    -------
+    dict[str, Any]
+        The states, in a form that a checkpoint can hold.
+    """
     selected = torch.device(device)
     state = cast(tuple[Any, ...], np.random.get_state())
     accelerator = None
@@ -99,6 +113,23 @@ def capture_random_state(loaders: Sequence[DataLoader], device: str | torch.devi
 
 
 def restore_random_state(state: dict[str, Any], loaders: Sequence[DataLoader], device: str | torch.device) -> None:
+    """Put random generators and settings back as `capture_random_state` recorded them.
+
+    Parameters
+    ----------
+    state : dict[str, Any]
+        The recorded states.
+    loaders : Sequence[DataLoader]
+        The training and validation loaders, built as they were then.
+    device : str or torch.device
+        Where the network trains.
+
+    Raises
+    ------
+    ValueError
+        If the type of device or the loaders' generators differ from the recorded
+        ones.
+    """
     selected = torch.device(device)
     generators = loader_generators(loaders)
     if selected.type != state['device_type'] or len(generators) != len(state['generators']) \
@@ -190,6 +221,20 @@ def loader_signature(loader: DataLoader) -> dict[str, Any]:
 
 
 def validate_signature(saved: dict[str, Any], expected: dict[str, Any]) -> None:
+    """Refuse to resume if the run is not set up as the checkpointed one was.
+
+    Parameters
+    ----------
+    saved : dict[str, Any]
+        The configuration recorded in the checkpoint.
+    expected : dict[str, Any]
+        The configuration of the present run.
+
+    Raises
+    ------
+    ValueError
+        If they differ; the message names every setting that does.
+    """
     differences = [name for name in sorted(set(saved) | set(expected)) if saved.get(name) != expected.get(name)]
     if differences:
         raise ValueError('Resume configuration differs from the checkpoint: ' + ', '.join(differences))
@@ -219,7 +264,7 @@ class EpochLog:
             temporary = handle.name
             try:
                 if self.rows:
-                    writer = csv.DictWriter(handle, fieldnames=list(self.rows[0]), delimiter='\t')
+                    writer = csv.DictWriter(handle, fieldnames=list(self.rows[0]), delimiter='\t', lineterminator='\n')
                     writer.writeheader()
                     writer.writerows(self.rows)
                 handle.flush()
@@ -233,10 +278,17 @@ class EpochLog:
             Path(temporary).unlink(missing_ok=True)
 
     def append(self, row: dict[str, Any]) -> None:
+        """Add one epoch, and write it to disk before returning.
+
+        Parameters
+        ----------
+        row : dict[str, Any]
+            The epoch's values, by column name.
+        """
         if self.path is not None:
             header = not self.rows
             with open(self.path, 'a', newline='', encoding='utf-8') as handle:
-                writer = csv.DictWriter(handle, fieldnames=list(row), delimiter='\t')
+                writer = csv.DictWriter(handle, fieldnames=list(row), delimiter='\t', lineterminator='\n')
                 if header:
                     writer.writeheader()
                 writer.writerow(row)

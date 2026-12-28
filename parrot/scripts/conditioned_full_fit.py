@@ -14,7 +14,7 @@ from parrot import process_input_data as pid
 from parrot.architectures import build_network
 from parrot.checkpoint import save_network
 from parrot.encode_sequence import get_encoder
-from parrot.scripts import arguments, common, training_artifacts, training_parser
+from parrot.scripts import arguments, common, network_info, training_artifacts, training_parser
 from parrot.scripts.nested_cv import write_json, write_table
 from parrot.tasks import Task
 from parrot.training_control import TrainingOptions
@@ -38,8 +38,18 @@ def validate_options(args: argparse.Namespace) -> None:
     arguments.check_positive(args.batch, 'Batch size')
 
 
-def run(args: argparse.Namespace, options: dict[str, Any]) -> None:
-    """Fit one neural model and two kernels, with all choices supplied directly."""
+def run(args: argparse.Namespace, program: str, options: dict[str, Any]) -> None:
+    """Fit one neural model and two kernels, with all choices supplied directly.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The arguments of ``parrot-train --fit-all``.
+    program : str
+        Name of the command, for the info file.
+    options : dict[str, Any]
+        The training options made from the arguments.
+    """
     validate_options(args)
     data_file = arguments.check_file_exists(args.input_file, 'Input file')
     common.check_network_name(args.output_network)
@@ -76,7 +86,7 @@ def run(args: argparse.Namespace, options: dict[str, Any]) -> None:
     encoder.check_sequences([row[1] for row in data])
     build_network(args.architecture, len(encoder), task, {**neural_values, **kernel_options})
     device = common.select_device(args)
-    resolve_amp(args.amp, device)
+    amp_dtype = resolve_amp(args.amp, device)
     seed = int(args.seed if args.seed is not None else np.random.default_rng().integers(2**31))
     if not args.silent:
         print(f'Training one {args.architecture} model on all {len(data)} rows for {args.epochs} epochs.')
@@ -97,7 +107,9 @@ def run(args: argparse.Namespace, options: dict[str, Any]) -> None:
             recipe=asdict(recipe), batch=args.batch, batching=args.batching,
             training_options=asdict(options.get('training_options', TrainingOptions())),
             gradient_options={key: value for key, value in options.items() if key != 'training_options'}))
-        info_path.write_text(f'PARROT {args.architecture}\n\n'
+        provenance = '\n'.join(network_info.plain_provenance_lines(program, device, encoder,
+                                                                   args.amp, amp_dtype))
+        info_path.write_text(f'PARROT {args.architecture}\n\n{provenance}\n\n'
                              f'Final model: {model_path}\nTraining rows: {len(data)} (all input measurements)\n'
                              f'Epochs: {args.epochs}\nLearning rate: {args.learning_rate}\nSeed: {seed}\n'
                              f'Fixed neural blend weights: {args.blend_weights}\nSettings: {record_path}\n'

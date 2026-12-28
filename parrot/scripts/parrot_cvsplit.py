@@ -104,7 +104,9 @@ def datafile_sequences(data_file: str, exclude_seq_id: bool) -> list[str]:
     """The sequence on each data line of a datafile, in order
 
     Blank and comment lines are skipped exactly as they are when the datafile
-    is read for training, so the indices line up with parrot-train's.
+    is read for training, so the indices line up with parrot-train's. A
+    comma-separated .csv file with a header (paired regression only) is read
+    by its 'sequence' column, as parrot-train reads it.
 
     Parameters
     ----------
@@ -122,7 +124,15 @@ def datafile_sequences(data_file: str, exclude_seq_id: bool) -> list[str]:
     ValueError
         If a line has no sequence, or its sequence is a number (as it is for a
         datafile without IDs read as if it had them)
+    IOExceptionParrot
+        If a comma-separated .csv file is not valid (see process_input_data.read_headered_csv())
     """
+    if data_file.lower().endswith('.csv'):
+        rows = pid.read_headered_csv(data_file)
+        if rows is not None:
+            sequence_column = rows[0].index(pid.CSV_SEQUENCE_COLUMN)
+            return [row[sequence_column] for row in rows[1:]]
+
     column = 0 if exclude_seq_id else 1
     sequences = []
     for number, line in enumerate(pid.read_tsv_raw(data_file), start=1):

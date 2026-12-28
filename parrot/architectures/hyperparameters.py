@@ -199,7 +199,8 @@ class HyperParameter:
         if self.value_type is str:
             if not isinstance(value, str):
                 raise ValueError(f"Hyperparameter '{self.name}' must be text, got {value!r}")
-            converted: HyperParameterValue = value
+            # A plain str even if given NumPy's (e.g. from rng.choice), which a saved network could not be loaded with
+            converted: HyperParameterValue = str(value)
         else:
             converted = self.validate_number(value)
 

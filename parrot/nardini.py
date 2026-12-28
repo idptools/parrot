@@ -384,8 +384,8 @@ class NardiniEncoder(SequenceEncoder):
                     group = missing[first:first + SEQUENCES_PER_CACHE_WRITE]
                     self.cache.write(compute_features(group, self.num_scrambles, self.seed))
                     progress.update(len(group))
-
-        write_cache_readme(self.cache.directory, program)
+            # A cache that already has everything is only read, so it can be one the user cannot write to
+            write_cache_readme(self.cache.directory, program)
 
     def check_sparrow_matches_training(self) -> None:
         """For a saved network, check the installed SPARROW computes the features it was trained on

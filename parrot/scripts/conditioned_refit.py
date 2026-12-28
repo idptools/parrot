@@ -16,25 +16,51 @@ from parrot import process_input_data as pid
 from parrot.architectures import build_network
 from parrot.checkpoint import save_network
 from parrot.encode_sequence import encoder_from_config
-from parrot.scripts import arguments, common, training_artifacts, training_parser
+from parrot.scripts import arguments, common, network_info, training_artifacts, training_parser
 from parrot.scripts.nested_cv import write_json, write_table
 from parrot.tasks import Task
 from parrot.training_precision import resolve_amp
 
 
+# The options that can be given with --refit-from. Every other setting comes from the saved recipe.
+REFIT_OPTIONS = {'input_file', 'output_network', 'refit_from', 'regression', 'embedding_cache',
+                 'device', 'gpu_id', 'seed', 'silent', 'verbose', 'ignore_warnings'}
+
+# Marks an option that was not given on the command line (no option can have this value)
+NOT_GIVEN = object()
+
+
 def check_cli_options(parser: argparse.ArgumentParser, tokens: list[str]) -> None:
-    """A replay cannot silently ignore explicit changes to its locked training settings."""
+    """Refuse training settings given with --refit-from, which a replay would otherwise silently ignore
+
+    argparse only fills in an option's default if the namespace does not
+    already hold a value for it. Parsing into a namespace that marks every
+    option as not given therefore shows which ones were, however they were
+    written (--flag=value, an abbreviated flag, or a joined value like -e24).
+
+    Parameters
+    ----------
+    parser : argparse.ArgumentParser
+        The parser of parrot-train
+    tokens : list of str
+        The command's arguments, starting with the architecture (already
+        parsed once, so they are known to be valid)
+
+    Raises
+    ------
+    SystemExit
+        With a usage error, if any option outside REFIT_OPTIONS was given
+    """
     commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
     command = commands.choices['conditioned_mlp_blend']
-    allowed = {'input_file', 'output_network', 'refit_from', 'regression', 'embedding_cache',
-               'device', 'gpu_id', 'seed', 'silent', 'verbose', 'ignore_warnings'}
-    for token in tokens[1:]:
-        # Use argparse's own resolution, including --flag=value, abbreviated long
-        # options and attached short-option values such as -e24.
-        optional = command._parse_optional(token)
-        if optional is not None and optional[0] is not None and optional[0].dest not in allowed:
-            parser.error(f'{optional[1]} cannot be combined with --refit-from: training settings are restored '
-                         'from the saved production recipe')
+    flags = {action.dest: action.option_strings[-1] for action in command._actions if action.option_strings}
+    given = argparse.Namespace(**{name: NOT_GIVEN for name in flags})
+    command.parse_args(tokens[1:], given)
+    refused = [flag for name, flag in flags.items()
+               if name not in REFIT_OPTIONS and getattr(given, name) is not NOT_GIVEN]
+    if refused:
+        parser.error(f'{", ".join(refused)} cannot be combined with --refit-from: training settings are restored '
+                     'from the saved production recipe')
 
 
 def read_recipe(directory: Path, architecture: str) -> tuple[dict[str, Any], dict[str, Any], blending.BlendedRecipe]:
@@ -65,8 +91,16 @@ def read_recipe(directory: Path, architecture: str) -> tuple[dict[str, Any], dic
     return manifest, selection, recipe
 
 
-def run(args: argparse.Namespace) -> None:
-    """Fit one fresh model on the original input, with no search, calibration or evaluation."""
+def run(args: argparse.Namespace, program: str) -> None:
+    """Fit one fresh model on the original input, with no search, calibration or evaluation.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The arguments of ``parrot-train --refit-from``.
+    program : str
+        Name of the command, for the info file.
+    """
     directory = Path(args.refit_from).resolve()
     manifest, selection, recipe = read_recipe(directory, args.architecture)
     data_file = arguments.check_file_exists(args.input_file, 'Input file')
@@ -104,7 +138,7 @@ def run(args: argparse.Namespace) -> None:
               if key != 'learning_rate'}
     build_network(args.architecture, len(encoder), task, values)
     device = common.select_device(args)
-    resolve_amp(saved.amp, device)
+    amp_dtype = resolve_amp(saved.amp, device)
     seed = args.seed if args.seed is not None else selection['seed'] + 1
     if not args.silent:
         print(f'Training one {args.architecture} model on all {len(data)} rows for {recipe.epochs} epochs.')
@@ -126,7 +160,9 @@ def run(args: argparse.Namespace) -> None:
         write_json(record_path, dict(metadata, encoding=encoder.to_config(), task=task.to_config(),
                                      training_options=manifest['training_options'], batch=saved.batch,
                                      batching=saved.batching, recipe=selection))
-        info_path.write_text(f'PARROT {args.architecture}\n\n'
+        provenance = '\n'.join(network_info.plain_provenance_lines(program, device, encoder,
+                                                                   saved.amp, amp_dtype))
+        info_path.write_text(f'PARROT {args.architecture}\n\n{provenance}\n\n'
                              f'Final model: {model_path}\nTraining rows: {len(data)} (all input measurements)\n'
                              f'Production recipe: {directory / "final_refit" / "selection.json"}\n'
                              f'Epochs: {recipe.epochs}\nSeed: {seed}\n'

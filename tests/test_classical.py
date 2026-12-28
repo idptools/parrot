@@ -67,6 +67,19 @@ def test_sequence_features(feature_set, expected_size):
 # ..........................................................................................
 # Fitting and predicting
 
+@pytest.mark.parametrize('feature_set', ['composition', 'dipeptides'])
+def test_sequence_features_do_not_depend_on_the_padding(feature_set):
+    # Averaged in float32, their last bit did, and a decision tree can turn on it
+    rng = np.random.default_rng(0)
+    model = build_network('gbrt', 7, Task('sequence', 1), {'features': feature_set})
+    vectors = torch.tensor(rng.normal(size=(1, 61, 7)), dtype=torch.float32)
+    lengths = torch.tensor([61])
+    alone = model.sequence_features(vectors, lengths)
+    for padding in (1, 3, 40, 200):
+        padded = torch.nn.functional.pad(vectors, (0, 0, 0, padding), value=5.0)
+        assert torch.equal(model.sequence_features(padded, lengths), alone)
+
+
 def test_linear_model_recovers_composition_target():
     """The example regression target is 10 x the hydrophobic fraction, which is linear in composition"""
     task = Task('sequence', 1)

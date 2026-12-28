@@ -70,12 +70,14 @@ def search_options() -> argparse.ArgumentParser:
                             'Folds keep identical sequences together, and with --split kmer or mmseqs similar ones too')
     group.add_argument('--nested-cv', type=int, default=None, metavar='OUTER_FOLDS',
                        help='opt in to nested group CV accuracy estimation, then refit on all rows; '
-                            '--cv-folds sets inner folds (default 3 in this mode)')
+                            '--cv-folds sets inner folds (default 3 in this mode), and --split says which sequences '
+                            'are kept in one fold: random (identical ones), kmer, mmseqs, jaccard (see --jaccard-k) '
+                            'or groups (see --group-file), not a split-file')
     group.add_argument('--cv-repeats', type=int, default=1, metavar='N',
                        help='independent outer-fold assignments for --nested-cv (default 1)')
     group.add_argument('--group-file', default=None, metavar='FILE',
                        help='nested CV: one group label per input data row; use --split groups, or merge these '
-                            'groups with --split random/kmer/mmseqs')
+                            'groups with --split random, kmer, mmseqs or jaccard')
     group.add_argument('--jaccard-k', type=int, default=None, metavar='K',
                        help='nested --split jaccard: distinct k-mer length (default 3; range 1 to 8)')
     group.add_argument('--jaccard-threshold', type=float, default=None, metavar='FRACTION',
@@ -116,7 +118,7 @@ def run() -> None:
     training_options = training_parser.training_options_from_args(args)
     if args.nested_cv is not None:
         from parrot.scripts.nested_cv import run_nested_cv
-        run_nested_cv(args, n_trials, training_options)
+        run_nested_cv(args, PROGRAM_NAME, n_trials, training_options)
         return
     if args.cv_repeats != 1 or args.group_file is not None:
         raise ValueError('--cv-repeats and --group-file require --nested-cv')

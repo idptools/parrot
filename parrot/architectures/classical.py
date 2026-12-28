@@ -39,6 +39,7 @@ https://github.com/idptools/parrot
 Licensed under the MIT license.
 """
 
+import inspect
 import pickle
 from collections.abc import Mapping
 from typing import Any, ClassVar
@@ -57,8 +58,8 @@ from torch.utils.data import DataLoader
 
 from parrot.architectures.base import ParrotArchitecture
 from parrot.architectures.hyperparameters import HyperParameter, HyperParameterValue
-from parrot.architectures.layers import (adjacent_pair_composition, composition_and_log_length, padding_mask,
-                                         resolve_lengths, zero_padding)
+from parrot.architectures.layers import (adjacent_pair_composition, append_log_length, mean_over_residues,
+                                         padding_mask, resolve_lengths, zero_padding)
 from parrot.architectures.registry import register_architecture
 from parrot.tasks import Task
 from parrot.uncertainties import MIN_VARIANCE, model_error_of
@@ -74,6 +75,11 @@ MINIMUM_PROBABILITY = 1e-7
 # Maximum solver iterations for logistic regression (scikit-learn's default of 100 often
 # stops before convergence)
 LOGISTIC_MAX_ITERATIONS = 1000
+
+# scikit-learn 1.10 renamed LogisticRegression's penalty argument from C to alpha, where alpha is exactly 1/C, and
+# will remove C in 1.14. PARROT's own hyperparameter is already the penalty strength, so the name is chosen from the
+# installed version rather than converted and warned about.
+LOGISTIC_TAKES_ALPHA = 'alpha' in inspect.signature(LogisticRegression.__init__).parameters
 
 # Exclusive upper bound for the random seeds passed to scikit-learn
 MAX_RANDOM_STATE = 2**31 - 1
@@ -197,10 +203,16 @@ class ClassicalModel(ParrotArchitecture):
         lengths = resolve_lengths(x, lengths)
         x = zero_padding(x, padding_mask(lengths, x.shape[1]))
 
+        # Averages are taken in float64 (on the CPU, as MPS has no float64) and rounded to float32 at the end, so that
+        # a feature does not depend on the padding or the device: which way a decision tree goes, or which of two
+        # neighbours is nearer, can hang on its last bit
+        x, lengths = x.detach().cpu(), lengths.cpu()
+        precise = x.double()
+
         # The order [composition, log length, dipeptides] is what saved models were fitted to
-        features = [composition_and_log_length(x, lengths)]
+        features = [append_log_length(mean_over_residues(precise, lengths).to(x.dtype), lengths)]
         if self.feature_set == 'dipeptides':
-            features.append(adjacent_pair_composition(x, lengths))
+            features.append(adjacent_pair_composition(precise, lengths).to(x.dtype))
         return torch.cat(features, dim=-1)
 
     def fit(self, loader: DataLoader[Any]) -> None:
@@ -295,7 +307,7 @@ class ClassicalModel(ParrotArchitecture):
         if self.estimator is None:
             raise RuntimeError(f"The '{self.name}' model has not been fitted yet")
 
-        features = self.sequence_features(x, lengths).detach().cpu().double().numpy()
+        features = self.sequence_features(x, lengths).double().numpy()
         if self.task.is_classification:
             outputs = self.class_log_probabilities(features)
         else:
@@ -365,7 +377,9 @@ class LinearModel(ClassicalModel):
         if not self.task.is_classification:
             return Ridge(alpha=self.alpha)
 
-        # scikit-learn's C is the inverse of the penalty strength
+        if LOGISTIC_TAKES_ALPHA:
+            return LogisticRegression(alpha=self.alpha, max_iter=LOGISTIC_MAX_ITERATIONS)
+        # Before scikit-learn 1.10 the penalty was given as its inverse, C
         return LogisticRegression(C=1 / self.alpha, max_iter=LOGISTIC_MAX_ITERATIONS)
 
 
@@ -436,6 +450,7 @@ class RandomForest(ClassicalModel):
 
     name = 'random_forest'
     description = 'random forest on sequence features'
+    estimator_precision = 'fitted and run by scikit-learn on float32 features, with float64 thresholds and predictions'
     hyperparameters = (
         HyperParameter('num_trees', int, default=200, minimum=1, search_range=(50, 500), help='number of trees'),
         HyperParameter('min_samples_leaf', int, default=1, minimum=1, search_range=(1, 20),

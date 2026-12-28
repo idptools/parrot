@@ -13,7 +13,8 @@ For each pair of sequences, shared k-mers are collected in bands of nearby
 diagonals (KmerCriteria.band_width wide, so short insertions and deletions are
 tolerated) and chained into runs along the sequences (a run breaks where two
 shared k-mers are more than KmerCriteria.max_gap residues apart). Each pair is
-then scored in the same terms as the MMseqs2 criterion:
+then scored in the same terms as the MMseqs2 criterion (a run needs at least
+two shared k-mers, or one if k is at least SIGNIFICANT_KMER_SIZE):
 
 * E-value, from the run whose shared k-mers cover the most residues (counted
   at distinct positions, so a repeat cannot count one k-mer many times).
@@ -83,6 +84,10 @@ MAX_KMER_SIZE = 8
 
 # Code for a residue that is not one of the 20 standard amino acids
 NOT_AN_AMINO_ACID = 255
+
+# One shared k-mer at least this long can be too unlikely to be chance by itself, so it counts as a similarity.
+# Shorter words are shared by chance so often that a run must hold at least two of them.
+SIGNIFICANT_KMER_SIZE = 5
 
 # Low-complexity masking: residues in a window this long (as the SEG program)...
 LOW_COMPLEXITY_WINDOW = 12
@@ -180,8 +185,9 @@ class KmerCriteria:
 
     def describe(self) -> str:
         """The criterion in words, for reports."""
-        return (f'identical, or sharing {self.kmer_size}-mers along nearby alignment diagonals with E <= '
-                f'{self.max_evalue:g} and spanning >= {100 * self.min_coverage:g}% of the shorter sequence '
+        fewest = 'one' if fewest_shared_kmers(self.kmer_size) == 1 else 'two'
+        return (f'identical, or sharing {fewest} or more {self.kmer_size}-mers along nearby alignment diagonals with '
+                f'E <= {self.max_evalue:g} and spanning >= {100 * self.min_coverage:g}% of the shorter sequence '
                 f'(low-complexity sequence {"masked" if self.mask_low_complexity else "not masked"})')
 
 
@@ -588,8 +594,22 @@ class Runs:
         return np.maximum(self.query_last - self.query_first, self.target_high - self.target_low)
 
 
+def fewest_shared_kmers(kmer_size: int) -> int:
+    """The fewest shared k-mers (distinct positions) that make a run worth scoring (see SIGNIFICANT_KMER_SIZE)
+
+    Parameters
+    ----------
+    kmer_size : int
+
+    Returns
+    -------
+    int
+    """
+    return 1 if kmer_size >= SIGNIFICANT_KMER_SIZE else 2
+
+
 def find_runs(hits: Hits, band_width: int, longest_target: int, max_gap: int, kmer_size: int) -> Runs:
-    """Every run of at least two shared k-mers (distinct positions) along a diagonal band
+    """Every run of enough shared k-mers (see fewest_shared_kmers) along a diagonal band
 
     Bands are band_width diagonals wide, and are laid out twice, the second time
     shifted by half a band, so that any run of shared k-mers drifting by up to
@@ -647,7 +667,7 @@ def find_runs(hits: Hits, band_width: int, longest_target: int, max_gap: int, km
             covered_residues(run[new_query], query_position[new_query], kmer_size, len(starts)),
             covered_residues(target_run, run_target[new_target] % (longest_target + 1), kmer_size, len(starts)))
 
-        keep = size >= 2
+        keep = size >= fewest_shared_kmers(kmer_size)
         if not keep.any():
             continue
         starts, ends = starts[keep], ends[keep]
@@ -895,10 +915,16 @@ def chance_of_run(covered: np.ndarray, residue_match: np.ndarray, shorter: np.nd
     second bound matters for short sequences, where few runs fit. Runs of more
     than ceil(c / k) + LONGER_RUNS_SUMMED stretches, or of more than
     MAX_STRETCHES_SUMMED, are bounded together: the chance of more than m
-    stretches is at most q^m. Every shortcut here (counting k-mer positions
-    rather than stretch starts, the smaller of the query's and the target's
-    covered residues, and extra residues that would not fit) can only overstate
-    the chance.
+    stretches is at most q^m. Most of the shortcuts here (counting k-mer
+    positions rather than stretch starts, the smaller of the query's and the
+    target's covered residues, and extra residues that would not fit) can only
+    overstate the chance. One can understate it: stretches on different
+    diagonals can follow each other with no differing residue between them.
+    This only shows for peptides of under about 15 residues made of few kinds
+    of residue, which are then linked too readily. Leaving no room between
+    stretches would correct that, but would miss many more true relatives among
+    short disordered sequences (at 14-20 residues and 95% identity, about half
+    of them rather than a quarter).
 
     Parameters
     ----------

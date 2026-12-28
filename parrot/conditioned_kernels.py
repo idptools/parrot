@@ -13,6 +13,21 @@ import torch
 
 
 def check_targets(y: np.ndarray, link: str) -> None:
+    """Refuse target values the kernel models cannot be fitted to.
+
+    Parameters
+    ----------
+    y : np.ndarray
+        Target values, shape ``[sequences, 2]``, in the units of the datafile.
+    link : str
+        ``'identity'``, or ``'logit'`` for targets that are fractions.
+
+    Raises
+    ------
+    ValueError
+        If `link` is neither of these, `y` does not hold two finite values per
+        sequence, or the link is ``'logit'`` and a value lies outside [0, 1].
+    """
     if link not in ('identity', 'logit'):
         raise ValueError('Kernel target link must be identity or logit')
     if y.ndim != 2 or y.shape[1] != 2 or not np.isfinite(y).all():
@@ -22,6 +37,21 @@ def check_targets(y: np.ndarray, link: str) -> None:
 
 
 def linked_targets(y: np.ndarray, link: str) -> np.ndarray:
+    """Transform target values to the scale the kernel models are fitted on.
+
+    Parameters
+    ----------
+    y : np.ndarray
+        Target values, shape ``[sequences, 2]``, in the units of the datafile.
+    link : str
+        ``'identity'`` leaves them as they are; ``'logit'`` takes the log odds of
+        fractions, each moved 0.001 away from 0 and 1 so that both stay finite.
+
+    Returns
+    -------
+    np.ndarray
+        The transformed values, shape ``[sequences, 2]``.
+    """
     check_targets(y, link)
     if link == 'logit':
         return np.log(y + .001) - np.log(1.001 - y)
@@ -29,12 +59,45 @@ def linked_targets(y: np.ndarray, link: str) -> np.ndarray:
 
 
 def inverse_targets(values: np.ndarray, link: str) -> np.ndarray:
+    """Undo `linked_targets`: turn kernel predictions into the datafile's units.
+
+    Parameters
+    ----------
+    values : np.ndarray
+        Predictions on the scale of `linked_targets`, of any shape.
+    link : str
+        The link the kernels were fitted with, ``'identity'`` or ``'logit'``.
+
+    Returns
+    -------
+    np.ndarray
+        The predictions in target units; for ``'logit'``, limited to [0, 1].
+    """
     if link == 'logit':
         return np.clip(1.002 * expit(values) - .001, 0, 1)
     return values
 
 
 def standardize_features(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Scale every feature to a mean of 0 and a standard deviation of 1.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Features, shape ``[sequences, features]``.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray, np.ndarray]
+        The standardized features, and the mean and standard deviation of each
+        feature. A feature that does not vary is only centered (its standard
+        deviation is given as 1).
+
+    Raises
+    ------
+    ValueError
+        If `x` is not a matrix, has no rows, or holds a value that is not finite.
+    """
     x = np.asarray(x, dtype=np.float64)
     if x.ndim != 2 or not len(x) or not np.isfinite(x).all():
         raise ValueError('Kernel features must be a nonempty finite matrix')
@@ -44,13 +107,51 @@ def standardize_features(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndar
 
 
 def squared_distances(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Squared distance divided by feature width, matching the solubility predictor's RBF convention."""
+    """Squared distances between two sets of features, divided by the number of features.
+
+    Dividing by the number of features matches the solubility predictor's RBF
+    convention, and lets one gamma suit encodings of different widths.
+
+    Parameters
+    ----------
+    a, b : np.ndarray
+        Standardized features, shapes ``[n, features]`` and ``[m, features]``.
+
+    Returns
+    -------
+    np.ndarray
+        The distance of every row of `a` to every row of `b`, shape ``[n, m]``.
+    """
     return np.maximum(np.einsum('ij,ij->i', a, a)[:, None] + np.einsum('ij,ij->i', b, b)[None, :]
                       - 2 * a @ b.T, 0.) / a.shape[1]
 
 
 def solve_coefficients(distances: np.ndarray, standardized_y: np.ndarray, alpha: float,
                        gamma: float) -> np.ndarray:
+    """Solve the kernel ridge regression ``(exp(-gamma * distances) + alpha * I) c = y``.
+
+    Parameters
+    ----------
+    distances : np.ndarray
+        `squared_distances` of the training sequences to each other, shape
+        ``[sequences, sequences]``.
+    standardized_y : np.ndarray
+        Standardized (and linked) targets, shape ``[sequences, 2]``.
+    alpha : float
+        Ridge penalty. Positive.
+    gamma : float
+        How fast the RBF kernel decays with squared distance. Positive.
+
+    Returns
+    -------
+    np.ndarray
+        The coefficients ``c`` of the training sequences, shape ``[sequences, 2]``.
+
+    Raises
+    ------
+    ValueError
+        If `alpha` or `gamma` is not positive and finite.
+    """
     if not np.isfinite(alpha) or alpha <= 0 or not np.isfinite(gamma) or gamma <= 0:
         raise ValueError('Kernel alpha and gamma must be positive and finite')
     matrix = np.exp(-gamma * distances)
@@ -60,7 +161,22 @@ def solve_coefficients(distances: np.ndarray, standardized_y: np.ndarray, alpha:
 
 
 def candidate_grid(alpha: float, gamma: float, search: bool) -> list[tuple[float, float]]:
-    """Default first, so a tie with a pure neural prediction retains the supplied kernel settings."""
+    """List the pairs of kernel settings to compare.
+
+    Parameters
+    ----------
+    alpha, gamma : float
+        The ridge penalty and RBF gamma at the center of the grid.
+    search : bool
+        Whether to also try 0.1 and 10 times each value; if False, only the given
+        pair is used.
+
+    Returns
+    -------
+    list[tuple[float, float]]
+        Pairs of alpha and gamma. The given pair comes first, so that it is kept
+        if the kernels tie (e.g. when the neural network alone is best).
+    """
     default = (alpha, gamma)
     if not search:
         return [default]
@@ -70,7 +186,30 @@ def candidate_grid(alpha: float, gamma: float, search: bool) -> list[tuple[float
 
 def fold_predictions(x_train: np.ndarray, y_train: np.ndarray, x_held: np.ndarray,
                       candidates: list[tuple[float, float]], link: str) -> list[np.ndarray]:
-    """Fit feature and target statistics on this fold's training rows, never its held-out rows."""
+    """Fit every candidate kernel on one fold's training rows and predict its held-out rows.
+
+    Feature and target statistics come from the training rows only, never the
+    held-out ones.
+
+    Parameters
+    ----------
+    x_train : np.ndarray
+        Features of the training rows, shape ``[training rows, features]``.
+    y_train : np.ndarray
+        Their target values, shape ``[training rows, 2]``.
+    x_held : np.ndarray
+        Features of the held-out rows, shape ``[held-out rows, features]``.
+    candidates : list[tuple[float, float]]
+        Pairs of alpha and gamma, from `candidate_grid`.
+    link : str
+        ``'identity'`` or ``'logit'`` (see `linked_targets`).
+
+    Returns
+    -------
+    list[np.ndarray]
+        For each candidate, predictions of the held-out rows in target units,
+        shape ``[held-out rows, 2]``.
+    """
     reference, mean, scale = standardize_features(x_train)
     transformed = linked_targets(np.asarray(y_train, dtype=float), link)
     center, spread = transformed.mean(0), np.maximum(transformed.std(0), 1e-6)
@@ -86,7 +225,35 @@ def fold_predictions(x_train: np.ndarray, y_train: np.ndarray, x_held: np.ndarra
 
 def select_weights(y: np.ndarray, neural: np.ndarray, kernels: list[np.ndarray],
                     candidates: list[tuple[float, float]]) -> list[dict[str, float]]:
-    """Choose each target's kernel and convex mixture by held-out MSE, including neural-only as an endpoint."""
+    """Choose each target's kernel, and how much the neural network counts in its blend.
+
+    For every candidate kernel, the weight of the neural network (0 to 1) that
+    gives the lowest mean squared error on the held-out rows is found exactly.
+    A weight of 1 is the neural network alone.
+
+    Parameters
+    ----------
+    y : np.ndarray
+        Measured values of the held-out rows of all folds, shape ``[rows, 2]``.
+    neural : np.ndarray
+        The neural network's predictions of these rows, shape ``[rows, 2]``.
+    kernels : list[np.ndarray]
+        For each candidate, the kernel's predictions, shape ``[rows, 2]``.
+    candidates : list[tuple[float, float]]
+        Pairs of alpha and gamma, in the order of `kernels`.
+
+    Returns
+    -------
+    list[dict[str, float]]
+        For each of the two targets, the chosen ``alpha``, ``gamma`` and
+        ``neural_weight``, with the blend's held-out mean squared error
+        (``calibration_mse``, in squared target units).
+
+    Raises
+    ------
+    ValueError
+        If there are no rows, or predictions are missing or not finite.
+    """
     if not len(y) or neural.shape != y.shape or not np.isfinite(neural).all():
         raise ValueError('Blend calibration needs finite held-out neural predictions for both targets')
     chosen = []
@@ -109,6 +276,33 @@ def select_weights(y: np.ndarray, neural: np.ndarray, kernels: list[np.ndarray],
 
 
 def fit_state(x: np.ndarray, y: np.ndarray, choices: list[dict[str, float]], link: str) -> dict[str, Any]:
+    """Fit the chosen kernel of each target on every row.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Features of the training rows, shape ``[rows, features]``.
+    y : np.ndarray
+        Their target values, shape ``[rows, 2]``.
+    choices : list[dict[str, float]]
+        For each target, its ``alpha``, ``gamma`` and ``neural_weight``, as from
+        `select_weights`.
+    link : str
+        ``'identity'`` or ``'logit'`` (see `linked_targets`).
+
+    Returns
+    -------
+    dict[str, Any]
+        Everything `predict_state` needs, as float64 tensors, text and numbers.
+        It includes the features of every training row, so its size grows with
+        the training set.
+
+    Raises
+    ------
+    ValueError
+        If `choices` does not give a weight from 0 to 1 for each target, or the
+        features or targets cannot be fitted.
+    """
     if len(choices) != 2 or any(not 0 <= choice['neural_weight'] <= 1 for choice in choices):
         raise ValueError('A fitted blend needs one valid kernel/weight choice per target')
     reference, mean, scale = standardize_features(x)
@@ -134,6 +328,20 @@ def fit_state(x: np.ndarray, y: np.ndarray, choices: list[dict[str, float]], lin
 
 
 def validate_state(state: dict[str, Any], width: int) -> None:
+    """Check a kernel state, such as one read from a network file, before using it.
+
+    Parameters
+    ----------
+    state : dict[str, Any]
+        A state in the form `fit_state` returns.
+    width : int
+        Number of features the network computes per sequence.
+
+    Raises
+    ------
+    ValueError
+        If an entry is missing, or has the wrong shape or impossible values.
+    """
     if state.get('version') != 1 or state.get('link') not in ('identity', 'logit'):
         raise ValueError('Invalid conditioned-kernel state version or link')
     reference = state.get('reference')
@@ -155,6 +363,24 @@ def validate_state(state: dict[str, Any], width: int) -> None:
 
 
 def predict_state(state: dict[str, Any], x: np.ndarray, batch_size: int = 256) -> np.ndarray:
+    """Predict sequences with fitted kernels.
+
+    Parameters
+    ----------
+    state : dict[str, Any]
+        The fitted kernels, from `fit_state`.
+    x : np.ndarray
+        Features of the sequences, shape ``[sequences, features]``.
+    batch_size : int
+        Sequences compared with the training rows at a time, which limits the
+        memory used.
+
+    Returns
+    -------
+    np.ndarray
+        The kernels' predictions in target units, shape ``[sequences, 2]``, not
+        yet blended with the neural network's.
+    """
     def array(key: str) -> np.ndarray:
         return state[key].detach().cpu().numpy()
     reference = array('reference')

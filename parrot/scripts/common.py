@@ -845,6 +845,41 @@ def describe_data(run: TrainingRun) -> str:
     return description
 
 
+def write_training_records(output_prefix: str, training: dict[str, Any]) -> list[str]:
+    """Write the learning-rate history and recovery events of a training run, if it has any
+
+    Parameters
+    ----------
+    output_prefix : str
+        Path and filename prefix of the command's output
+    training : dict
+        The training settings and records (see TrainingControlState.report()).
+        The history is not written if 'continuous_training_log' is set, as
+        that file already holds it.
+
+    Returns
+    -------
+    list of str
+        The files written
+    """
+    written = []
+    history = training.get('learning_rate_history')
+    if history and not training.get('continuous_training_log'):
+        path = output_prefix + '_training_history.tsv'
+        with open(path, 'w', newline='', encoding='utf-8') as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(history[0]), delimiter='\t', lineterminator='\n')
+            writer.writeheader()
+            writer.writerows(history)
+        written.append(path)
+    if training.get('recovery_events'):
+        path = output_prefix + '_recovery_events.json'
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump(training['recovery_events'], handle, indent=2, allow_nan=False)
+            handle.write('\n')
+        written.append(path)
+    return written
+
+
 def finish_training_run(run: TrainingRun, network: ParrotArchitecture, train_losses: list[float],
                         val_losses: list[float], training: dict[str, Any],
                         search: list[tuple[str, str]] | None = None, other_files: Sequence[str] = (),
@@ -874,21 +909,7 @@ def finish_training_run(run: TrainingRun, network: ParrotArchitecture, train_los
     """
 
     run.save(network)
-    written = list(other_files)
-    history = training.get('learning_rate_history')
-    if history and not training.get('continuous_training_log'):
-        path = run.output_prefix + '_training_history.tsv'
-        with open(path, 'w', newline='', encoding='utf-8') as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(history[0]), delimiter='\t')
-            writer.writeheader()
-            writer.writerows(history)
-        written.append(path)
-    if training.get('recovery_events'):
-        path = run.output_prefix + '_recovery_events.json'
-        with open(path, 'w', encoding='utf-8') as handle:
-            json.dump(training['recovery_events'], handle, indent=2, allow_nan=False)
-            handle.write('\n')
-        written.append(path)
+    written = list(other_files) + write_training_records(run.output_prefix, training)
     if run.saved_split_file is not None:
         written.append(run.saved_split_file)
     if run.context_table is not None:

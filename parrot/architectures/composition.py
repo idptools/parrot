@@ -22,11 +22,13 @@ https://github.com/idptools/parrot
 Licensed under the MIT license.
 """
 
+from collections.abc import Mapping
+
 import torch
 import torch.nn.functional as F
 
 from parrot.architectures.base import ParrotArchitecture
-from parrot.architectures.hyperparameters import DROPOUT, HyperParameter
+from parrot.architectures.hyperparameters import DROPOUT, HyperParameter, HyperParameterValue
 from parrot.architectures.layers import (composition_and_log_length, multilayer_perceptron, padding_mask,
                                          resolve_lengths, zero_padding)
 from parrot.architectures.registry import register_architecture
@@ -119,6 +121,11 @@ class Composition(ParrotArchitecture):
         if task.per_residue:
             return {}
         return {'window_radius': 'sequence tasks use the whole sequence\'s composition, not a window'}
+
+    @classmethod
+    def inactive_hyperparameters(cls, values: Mapping[str, HyperParameterValue]) -> set[str]:
+        """Without hidden layers, their size and dropout do nothing (see `ParrotArchitecture`)."""
+        return {'hidden_size', 'dropout'} if values.get('num_hidden_layers') == 0 else set()
 
     def window_composition(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         """Average encoded residues over a window centred on each residue

@@ -188,7 +188,11 @@ def test_nested_cli_accuracy_and_final_refit_are_separate(tmp_path, run_cli):
     saved = torch.load(tmp_path / 'final.pt', weights_only=True)
     assert saved['metadata']['role'] == 'all_data_refit_no_independent_test_score'
     assert saved['metadata']['training_rows'] == 24
-    assert 'no independent test score' in (tmp_path / 'final_info.txt').read_text()
+    info = (tmp_path / 'final_info.txt').read_text()
+    assert 'no independent test score' in info
+    # The provenance every info file carries: what was run, where, and in what precision
+    assert 'Command: parrot-optimize ' in info and 'Device: CPU' in info
+    assert 'Precision: float32 (TF32 turned off on NVIDIA GPUs)' in info and 'AMP dtype' not in info
     assert not (tmp_path / 'final_performance_stats.txt').exists()
     assert (folder / 'repeat_1' / 'oof_predictions.tsv').is_file()
     for fold in manifest['fold_plan']:
@@ -260,6 +264,16 @@ def test_nested_failure_is_recorded_without_publishing_final_model(tmp_path, run
     assert manifest['status'] == 'failed' and 'simulated failed' in manifest['failure']
     assert not (tmp_path / 'final.pt').exists()
     assert not (tmp_path / 'final_nested_cv' / 'accuracy_summary.json').exists()
+
+
+def test_interrupted_study_is_not_left_marked_as_running(tmp_path, run_cli, monkeypatch):
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(cv, 'select_recipe', interrupted)
+    with pytest.raises((KeyboardInterrupt, SystemExit)):
+        run_cli(parrot_optimize.main, command(tmp_path))
+    manifest = json.loads((tmp_path/'final_nested_cv'/'manifest.json').read_text())
+    assert manifest['status'] == 'failed' and 'KeyboardInterrupt' in manifest['failure']
 
 
 def test_nested_refuses_existing_results(tmp_path, run_cli):

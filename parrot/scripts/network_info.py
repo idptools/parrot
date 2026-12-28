@@ -46,8 +46,12 @@ from parrot.uncertainties import MODEL_ERROR_SIGNIFICANT_FIGURES, model_error_of
 if TYPE_CHECKING:
     from parrot.scripts.common import TrainingRun
 
-# Packages whose versions are recorded, when installed (the version of PARROT itself is always recorded)
-RECORDED_PACKAGES = ('torch', 'numpy', 'scikit-learn', 'sparrow', 'transformers', 'esm')
+# Packages whose versions are recorded, when installed, by the name they are installed under (SPARROW's is
+# idptools-sparrow). The version of PARROT itself is always recorded.
+RECORDED_PACKAGES = ('torch', 'numpy', 'scikit-learn', 'idptools-sparrow', 'transformers', 'esm')
+
+# Added to a precision description when a protein language model computes the encoding (see plm.STORAGE_DTYPE)
+PLM_PRECISION_NOTE = '; protein language model run in float32, its embeddings stored as float16'
 
 # What each datatype is, in words
 DATATYPE_DESCRIPTIONS = {
@@ -98,7 +102,8 @@ def info_sections(run: 'TrainingRun', network: ParrotArchitecture, training: Map
     network : ParrotArchitecture
         The trained network
     training : dict
-        Training settings: 'learning_rate', 'epochs' and 'stop' (networks trained by gradient descent)
+        Training settings (networks trained by gradient descent): 'learning_rate', 'epochs' and 'stop', and any
+        others that were chosen, such as 'optimizer', 'amp' or 'lr_schedule' (see training_section)
     train_losses, val_losses : list of float
         Average loss per sequence after each epoch (one value each for models fitted in one step)
     test_loss : float
@@ -189,15 +194,72 @@ def describe_precision(network: ParrotArchitecture, encoder: SequenceEncoder, am
     -------
     str
     """
-    if isinstance(network, ClassicalModel):
-        description = f'features in float32, model {network.estimator_precision}'
-    elif amp != 'off':
+    if not isinstance(network, ClassicalModel):
+        return describe_gradient_precision(encoder, amp)
+    description = f'features in float32, model {network.estimator_precision}'
+    if isinstance(encoder, plm.PLMEncoder):
+        description += PLM_PRECISION_NOTE
+    return description
+
+
+def describe_gradient_precision(encoder: SequenceEncoder, amp: str = 'off') -> str:
+    """The precision a network trained by gradient descent was trained in (see describe_precision)
+
+    Parameters
+    ----------
+    encoder : SequenceEncoder
+        Its encoding
+    amp : str, optional
+        Active AMP dtype or policy, or 'off' (default).
+
+    Returns
+    -------
+    str
+    """
+    if amp != 'off':
         description = f'CUDA AMP ({amp}); FP32 parameters, losses and validation'
     else:
         description = 'float32 (TF32 turned off on NVIDIA GPUs)'
     if isinstance(encoder, plm.PLMEncoder):
-        description += '; protein language model run in float32, its embeddings stored as float16'
+        description += PLM_PRECISION_NOTE
     return description
+
+
+def plain_provenance_lines(program_name: str, device: torch.device, encoder: SequenceEncoder,
+                           amp: str = 'off', amp_dtype: torch.dtype | None = None) -> list[str]:
+    """The command, device and precision of a run, for the info files that are written as plain text
+
+    parrot-train and parrot-optimize describe a finished run with
+    info_sections(), which needs its TrainingRun. The all-data fit
+    (--fit-all), the production refit (--refit-from) and nested
+    cross-validation (--nested-cv) write their own shorter info files, and use
+    this to record the same provenance.
+
+    Parameters
+    ----------
+    program_name : str
+        The command that was run, e.g. 'parrot-train'
+    device : torch.device
+        The device the model was fitted on
+    encoder : SequenceEncoder
+        The encoding used
+    amp : str, optional
+        The AMP policy the run was given ('off', the default, for none)
+    amp_dtype : torch.dtype or None, optional
+        What that policy resolved to on this GPU, when AMP was used (None, the default, for none)
+
+    Returns
+    -------
+    list of str
+        One 'Name: value' line each, ready to write into an info file
+    """
+    command = ' '.join(shlex.quote(argument) for argument in [program_name, *sys.argv[1:]])
+    lines = [f'Command: {command}',
+             f'Device: {devices.describe_device(device)}',
+             f'Precision: {describe_gradient_precision(encoder, amp)}']
+    if amp_dtype is not None:
+        lines.append(f'AMP dtype used: {amp_dtype}')
+    return lines
 
 
 def installed_versions(packages: Sequence[str]) -> list[tuple[str, str]]:
@@ -444,7 +506,8 @@ def training_section(network: ParrotArchitecture, run: 'TrainingRun', training: 
     network : ParrotArchitecture
     run : TrainingRun
     training : dict
-        'learning_rate', 'epochs' and 'stop'
+        'learning_rate', 'epochs' and 'stop', and optionally the optimizer, gradient clipping, AMP, checkpoint,
+        learning-rate schedule and recovery settings used
     train_losses, val_losses : list of float
 
     Returns
@@ -508,8 +571,8 @@ def training_section(network: ParrotArchitecture, run: 'TrainingRun', training: 
                                        'one row per completed epoch in _training_history.tsv')))
     if training.get('recover_nonfinite'):
         entries.append(('numerical recovery', (f"at most {training['recover_nonfinite']} rollbacks per training run, "
-                                               f"LR factor {training['recovery_lr_factor']:g}; restore model, Adam, "
-                                               'LR controller and random states, then replay the epoch')))
+                                               f"LR factor {training['recovery_lr_factor']:g}; restore model, "
+                                               'optimizer, LR controller and random states, then replay the epoch')))
         entries.append(('recoveries used', str(len(training.get('recovery_events', [])))))
     if best is not None:
         entries += [('epoch kept', f'{best + 1}, the epoch with the lowest validation loss (the network after each '
@@ -579,7 +642,7 @@ def describe_loss(task: Task, equal_protein_weighting: bool = False) -> str:
 
 def describe_optimizer(learning_rate: float, constant: bool = True, name: str = 'adam',
                        weight_decay: float = 0.0) -> str:
-    """The optimizer and its settings: Adam with PyTorch's defaults but for the learning rate."""
+    """The optimizer (Adam or AdamW) and its settings: PyTorch's defaults but for the learning rate and weight decay."""
     cls = torch.optim.AdamW if name == 'adamw' else torch.optim.Adam
     defaults = cls([torch.zeros(1)], lr=learning_rate, weight_decay=weight_decay).defaults
     beta1, beta2 = defaults['betas']

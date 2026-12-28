@@ -4,6 +4,7 @@ pieces that describe the data, the encoding and the training, and the file
 parrot-optimize writes.
 """
 
+import importlib.util
 import math
 
 import numpy as np
@@ -66,6 +67,12 @@ def test_optimizer_description_uses_pytorchs_settings():
     description = network_info.describe_optimizer(0.002)
     assert description.startswith('Adam, learning rate 0.002 (constant)')
     assert f'eps {defaults["eps"]:g}' in description
+
+
+def test_the_version_of_sparrow_is_recorded():
+    if importlib.util.find_spec('sparrow') is None:
+        pytest.skip('SPARROW is not installed')
+    assert 'idptools-sparrow' in dict(network_info.installed_versions(network_info.RECORDED_PACKAGES))
 
 
 def test_write_network_info_lays_out_sections(tmp_path):

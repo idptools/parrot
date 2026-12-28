@@ -5,7 +5,8 @@
 ### Requirements
 
 - Python ≥ 3.11, NumPy ≥ 2.3, PyTorch ≥ 2.8.
-- scikit-learn ≥ 1.4.
+- scikit-learn ≥ 1.4 and < 1.11 (1.11 removes the option `svm` uses for class probabilities).
+- `linear` classification passes scikit-learn's penalty strength as `alpha` from 1.10 on, and as `C` (its inverse) before that, so neither version warns about a deprecated argument. The fitted model is the same either way.
 - h5py ≥ 3.10, for the embedding cache of protein language model and NARDINI+ encodings.
 - tqdm, for progress bars.
 - pandas and seaborn no longer needed.
@@ -39,6 +40,9 @@
 - `transformer`: transformer encoder with rotary or sinusoidal positions.
 - `composition`: order-independent baseline.
 - `unet2d`: 2D U-Net for matrix data, after Nick's on the parrot-lightning branch.
+- `conditioned_mlp`: two related values per sequence (regression only; `--target-names`), the second prediction conditioned on the first. Reads four columns, or a `.csv` with a header line.
+- `conditioned_mlp_blend`: `conditioned_mlp` blended with one RBF kernel ridge model per target; kernel settings and blend weights chosen on held-out predictions (`--kernel-alpha`, `--kernel-gamma`, `--kernel-link`, `--kernel-search-off`).
+- `parrot-train conditioned_mlp_blend --fit-all` (with `--blend-weights`) trains on every row with fixed settings; `--refit-from` does so with the settings a nested cross-validation chose.
 - Simple models for sequence-mapped data, fitted in one step to composition, length and optionally dipeptide-composition features: `linear`, `svm`, `random_forest`, `knn`.
 - `gbrt`: gradient-boosted regression trees (scikit-learn's histogram-based implementation), a further simple model; supports `--uncertainties` and `--probabilistic-classification`.
 - CNN and U-Net add a whole-sequence summary to every position by default (`--global-context-off`).
@@ -65,7 +69,7 @@
 - Full float32 precision on NVIDIA GPUs uses PyTorch's newer `fp32_precision` settings where they exist (PyTorch ≥ 2.9 raises if a process mixes them with the older `allow_tf32` flags; lowering the matmul precision with `torch.set_float32_matmul_precision` broke PARROT's).
 - Hyperparameters must be finite numbers (`inf` and `True` refused).
 - `--dropout` must be below 1.
-- `parrot-train` notes a hyperparameter given that it knows has no effect (e.g. `--window-radius` for sequence data), and `_info.txt` marks it. Not every case caught yet: the pooling options and `--loglength-feedforward-off` do nothing for residue data, but are not noted.
+- `parrot-train` notes a hyperparameter given that has no effect, and `_info.txt` marks it (e.g. `--window-radius` for sequence data, the pooling options and `--loglength-feedforward-off` for residue data, `--pooling` with attention pooling on, `composition`'s `--hidden-size` with no hidden layers).
 - `--output-network` naming a directory, or `--embedding-cache` with an encoding that has no cache, refused before any data are split or networks trained.
 - Few-batches warning fires below 10 batches per epoch, as documented.
 - Fixed a crash testing residue-classification networks with NumPy ≥ 1.24.
@@ -81,7 +85,10 @@
 - `--regression-loss mae|mse|huber` (`--huber-delta`, default 1); defaults unchanged (MAE for sequences, MSE for residues and matrices); not with `--uncertainties`.
 - `--optimizer adamw`; `--weight-decay` for either optimizer (default 0).
 - `--equal-protein-weighting` (residue and matrix tasks): labelled losses averaged within each protein, then across proteins, for training, validation and test loss; reported metrics still pool every labelled value.
-- `--amp [auto|float16|bfloat16]`: CUDA mixed precision in the training forward pass (`auto`: bfloat16 where supported, else float16); evaluation and prediction stay float32.
+- `--amp [auto|float16|bfloat16]`: CUDA mixed precision in the training forward pass (`auto`: bfloat16 where supported, else float16); evaluation and prediction stay float32. Not for `brnn`, which trains in float32 only.
+- `--amp float16` lowers the loss scale up to sixteen times for one batch, instead of eight. Residue `cnn`, `transformer`, `unet`, `composition` and `unet2d` fits need thirteen halvings on their first batch, and stopped with 'loss-scaling retry budget exhausted' at epoch 1 before this.
+- `--recover-nonfinite` not available with `--nested-cv`, `--fit-all` or `parrot-optimize conditioned_mlp_blend`.
+- Gradient norms computed without overflowing float32, and values too large for float32 reported as such.
 - Active controls and a summary of the learning rates used recorded in `_info.txt`.
 
 ### Checkpoints and resume
@@ -105,7 +112,7 @@
 - First stage exactly `--min-epochs` (by default a ninth of `--epochs`): three stages for any `--epochs` from 9 up (e.g. 6, 17 and 50 for `-e 50`, which used to get two).
 - A search in which every configuration diverges stops with an error, rather than saving a diverged network.
 - Hyperparameters with no effect on the data not searched (e.g. the composition window for sequence data, dipeptide features with protein language model embeddings).
-- Configurations that differ only in a setting the rest of the configuration ignores not searched.
+- Configurations that differ only in a setting the rest of the configuration ignores not searched (including `composition`'s hidden size and dropout when it has no hidden layers, so its seeded searches try different configurations than before).
 - `unet2d` search no longer reaches networks of over a billion parameters (at most about 41 million).
 - No longer stops with "Every configuration failed" when the configuration it promoted fails at a later stage (e.g. out of GPU memory) while others trained fine; trains the best of those again instead.
 - Simple models: validation loss reported in `_info.txt`, and the search no longer called successive halving.
@@ -120,13 +127,13 @@
 - Matrices read from a NumPy `.npz` file (`--matrix-file`), missing cells as NaN; regression or classification.
 - `--max-matrix-length` (default 512) refuses sequences whose square maps would not fit in memory.
 - Predicted matrices written as `.npz` files by `parrot-train`, `parrot-optimize` and `parrot-predict`; heatmaps of example test sequences in the figures.
-- A `.npy` file given as `--matrix-file`, matrices of complex numbers and matrix files holding arrays of Python objects refused with a message.
+- A `.npy` file given as `--matrix-file`, matrices of complex numbers, matrix files holding arrays of Python objects, and empty, cut-short or corrupted matrix files refused with a message.
 
 ### Values with uncertainties
 
 - `--uncertainties` in `parrot-train`, `parrot-optimize` and `parrot-preprocess`: regression values with the standard deviation of their measurement error, written `value,SD`.
 - Training minimises the Gaussian negative log-likelihood with variance SD² + s².
-- Model error s refitted by maximum likelihood to the validation residuals after every epoch.
+- Model error s refitted by maximum likelihood to the validation residuals after every epoch (the global maximum: a single precise value predicted well could hold s near 0).
 - Simple models refitted with weights until s settles; `knn` cannot weight its training sequences.
 - `--stop auto` then asks for a fall of about 0.005 per labelled value.
 - Test statistics add the reduced chi-squared, the fraction of values within 1 and 2 total SDs, the noise ceiling and s.
@@ -158,7 +165,11 @@
 - Checks `--threads`.
 - Says so when `--class-balance` finds every label missing.
 - No longer crashes on an infinite class label.
-- Out-of-range class-balancing options refused before any data are split.
+- Out-of-range class-balancing options, and any given without `--class-balance`, refused before any data are split.
+- A sequence ID listed in two groups of a `--groups` file refused (the last group won, so the rest of the first could end up in another set).
+- `--homology-evalue nan` refused (it linked no sequences).
+- `--cb-max-fraction-removed` exact for whole numbers of sequences (0.29 of 100 allowed 28).
+- No SciPy warning when every regression value is the same.
 - Report records the random seed (or that none was set), cluster sizes and the initial assignment to sets.
 - Report saved when a run fails, ending `FAILED` with the error; successful runs end `COMPLETED` (`PREPROCESSED` while `--encode` is still running).
 
@@ -172,6 +183,7 @@
 - `kmer` scores a run of shared k-mers by the residues they cover.
 - `kmer` E-values calibrated on random sequences. They had been up to tens of times too significant: the overlapping k-mers of one shared stretch counted as independent matches.
 - `kmer`: a single short shared word no longer links unrelated sequences or is reported as near-identical. Links slightly fewer distant relatives (in the yeast proteome, 76% of the pairs MMseqs2 links at 40-50% identity, rather than 82%).
+- `--split kmer --kmer-size` 5 or more: one shared word can link two sequences (at least two were needed, so with 8, sequences sharing exactly 8 residues in a row were missed).
 - `kmer` no longer understates the chance of a run that covers all of a short sequence (by the chance that a run continues, about 1% for typical compositions).
 - `--homology-evalue` above 0.01: the separation check searches at that E-value, so finds every pair that meets the criterion.
 - MMseqs2 coverage counts the shorter sequence's residues between the alignment's ends, not alignment columns (which included gaps).
@@ -188,6 +200,8 @@
 
 ### Cross-validation
 
+- `parrot-optimize --nested-cv K`: accuracy of the whole search estimated on outer folds it never sees (`--cv-repeats` repeats it), then a final search and a network trained on every sequence (docs: "Nested cross-validation"). Results in `<network>_nested_cv/`.
+- `--nested-cv` keeps groups of sequences in one fold: `--split random`, `kmer`, `mmseqs`, `jaccard` (`--jaccard-k`, `--jaccard-threshold`) or `groups`, alone or merged with those of `--group-file`.
 - `parrot-optimize --cv-folds` makes its folds as `--split` makes the sets: identical sequences always in the same fold, and with `--split kmer` or `mmseqs`, clusters of similar sequences too.
 - Each fold scored only on held-out sequences not similar to its training sequences (folds used to be drawn at random, so held-out sequences could be copies of training ones).
 - `parrot-cvsplit` makes its folds with the same code as `parrot-train`; a given `--seed` gives different (equally valid) split-files than before.
@@ -195,6 +209,7 @@
 - `parrot-cvsplit` keeps every dot of its output prefix (`cv/splits_t0.8` and `cv/splits_t0.9` used to write the same files).
 - `parrot-cvsplit --exclude-seq-id` for datafiles without sequence IDs (their first value was taken for the sequence, so identical sequences could be split between sets).
 - `parrot-cvsplit` stops with a message if a line's sequence is a number.
+- `parrot-cvsplit` reads the `sequence` column of `.csv` datafiles with a header line.
 
 ### Encodings
 
@@ -212,6 +227,9 @@
 - Earlier layers: model run only up to that layer; output without the final layer norm; own cache files (`<model>.layerN.h5`).
 - Embeddings too large to store as float16 refused, rather than stored as infinities.
 - Several runs can share one `--embedding-cache`: a run reading the cache no longer stops another adding to it (HDF5's file lock gave a raw locking error), and a run that wants to write waits for one that is writing.
+- Two `Predictor`s in one process can share an embedding cache (writing to it failed while the other had it open).
+- Cache README no longer rewritten when nothing was added, nor held up by a lock on another model's cache.
+- PLM embeddings with a window other than the default stored in their own cache file (two windows shared one).
 - NARDINI features cached per SPARROW version; features from an older SPARROW not reused after an upgrade.
 - Progress bar (tqdm) while embedding and computing NARDINI+ features, redrawn every 30 s when the output goes to a file (e.g. a `nohup` log).
 - Encoding files: each residue a single character followed by at least one value; may start with a byte-order mark.
@@ -220,7 +238,10 @@
 
 - `<network>_info.txt` for every network, in enough detail for a paper's methods section.
 - `_info.txt` contents: the exact command and software versions, the data with its checksum, the split, the encoding, the architecture with its number of parameters, the loss, optimizer and epochs, the search (`parrot-optimize`) and the results.
+- `_info.txt` records the version of SPARROW (it was looked up by the wrong name).
+- `_info.txt` of `conditioned_mlp_blend` as complete as the others', and its output lists every file written.
 - `_info.txt` records the training time, time per epoch, training speed and prediction speed (sequences per second).
+- `_info.txt` of `--fit-all`, `--refit-from` and `--nested-cv` records the command, the device and the precision, including the AMP dtype used, as the other info files do.
 - Figures drawn with matplotlib alone, in a plain style: Arial text that stays editable in vector editors, solid lines, no titles or grid lines.
 - `--include-figs`, regression: density plot of predicted against true test values alongside the scatterplot, both labelled with Pearson's r.
 - Scatterplots of more than 10,000 values show 10,000 spread evenly over the test set, with a warning (more would merge into a solid block).
@@ -234,6 +255,9 @@
 - `_per_protein_metrics.tsv`: each test sequence's metrics and number of labelled values.
 - `_length_metrics.tsv`: test metrics by sequence length (0-49, 50-99, 100-199, 200-399, 400-799, 800+).
 - `--no-stats` suppresses both tables as well as `_performance_stats.txt`.
+- Tables have Unix line endings, and `_per_protein_metrics.tsv` names sequences without IDs as `_predictions.tsv` does.
+- No scikit-learn warning for every test sequence with two classes and `--probabilistic-classification`.
+- Confusion matrices write counts in full (1233333, not 1.23333e+06), precision-recall figures give a class absent from the test set an area of nan (was 0), and heatmaps of 11-20 classes have a colour for each.
 - With a learning-rate schedule, warmup or recovery: `_training_history.tsv` (losses and learning rate per epoch), and `_recovery_events.json` if any recoveries happened.
 
 ### Prediction: `parrot-predict` and `Predictor`
@@ -248,6 +272,9 @@
 - `parrot-predict` refuses a file that is not a PARROT network, with a message.
 - `parrot-predict` checks matrix networks' sequence IDs before predicting.
 - `Predictor` accepts `dtype='matrix'`.
+- `Predictor` keeps the case of sequences if the network's encoding file defines lower-case characters, as training and `parrot-predict` do (`s` for phosphoserine was predicted as `S`).
+- `Predictor` refuses an empty sequence (in a batch, it was given nan).
+- `gbrt` and `random_forest` predictions no longer depend on which sequences share a batch (with encodings other than one-hot, the last bit of a feature did, which could send it down another branch of a tree).
 - `Predictor.predict_batch()` predicts a list of sequences as `parrot-predict` does.
 - `predict_batch()` encodes every sequence first (protein language model embeddings in batches, NARDINI+ features on several cores, into `embedding_cache` or a temporary cache deleted afterwards), then runs the network over batches of similar length.
 - `predict_batch()` much faster than `predict()` on each sequence, with the same predictions up to rounding (float32 rounding in the network; for protein language model embeddings, also computed in batches, a stored 16-bit value can move by one step).
@@ -258,6 +285,7 @@
 
 - The `parrot` package exports only its public names.
 - Unused `decode()`, `rev_one_hot()` and `rev_biophysics()` removed.
+- Networks built with NumPy values (e.g. `huber_delta=np.float64(0.5)`) can be loaded once saved.
 - `split_data()`, `split_data_cv()` and `vector_split()` check their fractions and number of folds before reading any data.
 - `train()` takes the training controls (`gradient_clip_norm`, `check_finite_gradients`, and the rest as `training_options=TrainingOptions(...)`), `control_state=TrainingControlState()` for the learning rates used and any recoveries, and `checkpoint_path`, `resume_from` and `training_log`.
 

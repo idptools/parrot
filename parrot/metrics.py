@@ -209,6 +209,8 @@ def roc_area(true_one_hot: np.ndarray, probabilities: np.ndarray) -> float:
     float
     """
     if probabilities.shape[1] == 2:
+        if np.ptp(true_one_hot[:, 1]) == 0:
+            return math.nan  # undefined with only one class present (e.g. one protein), and scikit-learn would warn
         false_positive_rate, true_positive_rate, _ = roc_curve(true_one_hot[:, 1], probabilities[:, 1])
     else:
         false_positive_rate, true_positive_rate, _ = roc_curve(true_one_hot.ravel(), probabilities.ravel())

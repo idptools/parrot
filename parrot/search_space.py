@@ -74,9 +74,11 @@ class SearchSpace:
         self.trained_by_gradient_descent = architecture_class.trained_by_gradient_descent
         self.unused: dict[str, str] = {}
         if task is not None and input_size is not None:
+            searchable = {hyperparameter.name for hyperparameter in architecture_class.hyperparameters
+                          if hyperparameter.searchable}
             self.unused = {name: reason for name, reason in
                            architecture_class.unused_hyperparameters(task, input_size).items()
-                           if name not in self.fixed}
+                           if name in searchable and name not in self.fixed}
         searched = [hyperparameter for hyperparameter in architecture_class.hyperparameters
                     if hyperparameter.searchable and hyperparameter.name not in self.fixed
                     and hyperparameter.name not in self.unused]

@@ -29,7 +29,7 @@ from parrot.architectures import registry
 from parrot.reproducibility import set_random_seed
 from parrot.scripts import arguments as arguments_module
 
-from tests.helpers import TEST_SEED, LinearTestArchitecture, allow_tf32_everywhere
+from tests.helpers import TEST_SEED, LinearTestArchitecture, tf32_allowed_everywhere
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -86,6 +86,7 @@ def test_architecture(monkeypatch: pytest.MonkeyPatch) -> type[LinearTestArchite
 
 
 @pytest.fixture
-def tf32_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Allow TF32 everywhere for the test (see helpers.allow_tf32_everywhere)."""
-    allow_tf32_everywhere(monkeypatch)
+def tf32_allowed() -> Iterator[None]:
+    """Allow TF32 everywhere for the test (see helpers.tf32_allowed_everywhere)."""
+    with tf32_allowed_everywhere():
+        yield

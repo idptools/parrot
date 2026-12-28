@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "idptools-parrot"
 dynamic = ["version"]
-description = "Train neural networks (bidirectional LSTMs, CNNs, U-Nets, transformers) and simple baseline models that map protein sequences to per-sequence or per-residue values, behind an easy-to-use command-line interface. With only a datafile of sequences and values, PARROT trains, optimizes and tests a network, which can then predict values for new sequences."
+description = "Train neural networks (bidirectional LSTMs, CNNs, U-Nets, transformers) and simple baseline models that map protein sequences to per-sequence, per-residue or matrix values, behind an easy-to-use command-line interface. With only a datafile of sequences and values, PARROT trains, optimizes and tests a network, which can then predict values for new sequences."
 authors = [
     {name = "Dan Griffith", email = "degriffith@wustl.edu"},
 	{name = "Alex Holehouse", email = "alex.holehouse@wustl.edu"}
@@ -22,8 +22,9 @@ dependencies = [
     "numpy>=2.3",
     "scipy",
     "torch>=2.8",
-    # 1.4 added max_features to the gradient-boosted trees (gbrt)
-    "scikit-learn>=1.4",
+    # 1.4 added max_features to the gradient-boosted trees (gbrt); 1.11 removes SVC(probability=True), which svm
+    # needs to give class probabilities
+    "scikit-learn>=1.4,<1.11",
     "matplotlib",
     "tqdm",
     # The embedding cache of protein language model and NARDINI+ encodings is an HDF5 file

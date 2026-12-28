@@ -34,7 +34,7 @@ from parrot.training_persistence import (
     load_training_checkpoint,
     restore_random_state,
 )
-from parrot.training_precision import TrainingPrecision, resolve_amp
+from parrot.training_precision import MAX_SCALE_RETRIES, TrainingPrecision, resolve_amp
 
 
 def samples():
@@ -415,7 +415,7 @@ def test_real_scaler_unscales_before_clipping_and_replays_instead_of_skipping(mo
             tn.train_amp_batch(wrapped, batch, Task('residues', 1), torch.nn.MSELoss(reduction='sum'),
                                 optimizer, 'cpu', policy, 1, 1.0, None, False)
         assert network.weight.item() == 1.0
-        assert policy.scale_retries == 8
+        assert policy.scale_retries == MAX_SCALE_RETRIES
         return
     result = tn.train_amp_batch(wrapped, batch, Task('residues', 1), torch.nn.MSELoss(reduction='sum'),
                                  optimizer, 'cpu', policy, 1, 1.0, None, False)

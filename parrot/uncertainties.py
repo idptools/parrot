@@ -52,7 +52,15 @@ MODEL_ERROR_BUFFER = 'model_error'
 # log(2 pi), the constant of the Gaussian log-likelihood
 LOG_2PI = math.log(2 * math.pi)
 
-# The model error is found by bisection, halving the interval it lies in this many times (enough to locate it to
+# The model error is first bracketed on a grid of this many values of s^2, evenly spaced on a log scale (PARROT's
+# choice: usually within a factor of 1.3 of each other, finer than the peaks of the likelihood, whose terms each vary
+# over about a factor of ten in s^2)
+MODEL_ERROR_GRID_POINTS = 100
+
+# The grid starts at this fraction of the smallest measurement variance, where adding s^2 hardly changes any variance
+MODEL_ERROR_GRID_START = 0.01
+
+# The model error is then found by bisection, halving the interval it lies in this many times (enough to locate it to
 # about 1e-10 of the largest residual)
 MODEL_ERROR_BISECTION_STEPS = 64
 
@@ -102,14 +110,17 @@ def gaussian_nll(predicted: torch.Tensor, values: torch.Tensor, sds: torch.Tenso
 def fit_model_error(residuals: np.ndarray, sds: np.ndarray, weights: np.ndarray | None = None) -> float:
     """The maximum-likelihood model error s, given residuals and the SDs of their values' measurement errors
 
-    The log-likelihood of s (see the module docstring) is greatest where its
-    derivative with respect to t = s^2,
+    The log-likelihood of s (see the module docstring) can have more than one
+    peak: a few precise values that happen to be predicted well favour a small
+    s, even when the errors of all the others need a large one. So the
+    likelihood is first compared over a grid of values of t = s^2, and s is
+    then refined next to the best of them by bisecting on the sign of the
+    derivative of the log-likelihood with respect to t,
 
-        sum over i of (r_i^2 - sigma_i^2 - t) / (sigma_i^2 + t)^2,
+        sum over i of (r_i^2 - sigma_i^2 - t) / (sigma_i^2 + t)^2.
 
-    is zero, so s is found by bisecting on the sign of that sum. If the
-    measurement errors alone explain the residuals (the sum is not positive
-    even at t = 0), s is 0. If some SDs are 0, s is not taken below
+    If the measurement errors alone explain the residuals (no other s is more
+    likely than s = 0), s is 0. If some SDs are 0, s is not taken below
     MIN_MODEL_ERROR_FRACTION of the largest residual.
 
     Parameters
@@ -152,13 +163,31 @@ def fit_model_error(residuals: np.ndarray, sds: np.ndarray, weights: np.ndarray 
         terms = (squared_residuals - total) / total ** 2
         return float(np.sum(terms if weights is None else terms * weights))
 
+    def negative_log_likelihood(model_variance: float) -> float:
+        """The negative log-likelihood of s^2 (doubled, and without its constant)."""
+        total = variances + model_variance
+        terms = np.log(total) + squared_residuals / total
+        return float(np.sum(terms if weights is None else terms * weights))
+
     highest = float(squared_residuals.max())
     if highest == 0:
         return 0.0
     # The slope is not positive at the largest squared residual (no term is), so the maximum lies at or below it
-    lowest = 0.0 if np.all(variances > 0) else (MIN_MODEL_ERROR_FRACTION ** 2) * highest
-    if slope(lowest) <= 0:
+    if np.all(variances > 0):
+        lowest = 0.0
+        grid_start = min(MODEL_ERROR_GRID_START * float(variances.min()), highest)
+    else:
+        lowest = grid_start = (MIN_MODEL_ERROR_FRACTION ** 2) * highest
+    grid = np.unique(np.concatenate([[lowest], np.geomspace(grid_start, highest, MODEL_ERROR_GRID_POINTS)]))
+    best = int(np.argmin([negative_log_likelihood(model_variance) for model_variance in grid]))
+
+    # The peak is on whichever side of the best grid point the likelihood is still rising towards
+    if slope(grid[best]) > 0:
+        lowest, highest = float(grid[best]), float(grid[min(best + 1, len(grid) - 1)])
+    elif best == 0:
         return math.sqrt(lowest)
+    else:
+        lowest, highest = float(grid[best - 1]), float(grid[best])
 
     for _ in range(MODEL_ERROR_BISECTION_STEPS):
         middle = (lowest + highest) / 2

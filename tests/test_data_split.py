@@ -106,6 +106,7 @@ def test_a_method_is_used_when_no_file_has_its_name(tmp_path, monkeypatch, metho
 
 @pytest.mark.parametrize('arguments, message', [
     (split_arguments('randm'), 'there is no file of that name, and it is not one of mmseqs, kmer, random'),
+    (split_arguments('jaccard'), 'only for parrot-optimize --nested-cv'),
     (split_arguments('random', set_fractions=[0.5, 0.2, 0.2]), 'must sum to 1'),
 ])
 def test_unusable_splits_are_rejected(tmp_path, monkeypatch, arguments, message):

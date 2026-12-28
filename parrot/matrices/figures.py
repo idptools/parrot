@@ -27,8 +27,9 @@ NUM_EXAMPLES = 3
 # Size of each heatmap panel, in inches
 PANEL_SIZE_INCHES = 3.0
 
-# Colour map of classification heatmaps (distinct colours); regression heatmaps use figures.REGRESSION_COLOUR_MAP
-CLASSIFICATION_COLOUR_MAP = 'tab10'
+# Colour maps of classification heatmaps, by the most classes each has a distinct colour for (beyond the last, classes
+# share colours); regression heatmaps use figures.REGRESSION_COLOUR_MAP
+CLASSIFICATION_COLOUR_MAPS = ((10, 'tab10'), (20, 'tab20'))
 
 
 def example_indices(lengths: Sequence[int], num_examples: int = NUM_EXAMPLES) -> list[int]:
@@ -73,6 +74,24 @@ def colour_range(true: np.ndarray, predicted: np.ndarray, task: Task) -> tuple[f
     return float(np.nanmin(both)), float(np.nanmax(both))
 
 
+def classification_colour_map(num_classes: int) -> str:
+    """The colour map of a classification heatmap (see CLASSIFICATION_COLOUR_MAPS)
+
+    Parameters
+    ----------
+    num_classes : int
+
+    Returns
+    -------
+    str
+        The first map with enough distinct colours, or the one with the most
+    """
+    for num_colours, colour_map in CLASSIFICATION_COLOUR_MAPS:
+        if num_classes <= num_colours:
+            return colour_map
+    return CLASSIFICATION_COLOUR_MAPS[-1][1]
+
+
 def plot_matrix_examples(names: Sequence[str], true_values: Sequence[np.ndarray], predictions: Sequence[np.ndarray],
                          task: Task, output_path: str) -> None:
     """Heatmaps of the true (left) and predicted (right) matrices of a few test sequences, one row each
@@ -93,7 +112,8 @@ def plot_matrix_examples(names: Sequence[str], true_values: Sequence[np.ndarray]
         File to save the figure to
     """
     chosen = example_indices([len(matrix) for matrix in true_values])
-    colour_map = CLASSIFICATION_COLOUR_MAP if task.is_classification else figures.REGRESSION_COLOUR_MAP
+    colour_map = (classification_colour_map(task.num_classes) if task.is_classification
+                  else figures.REGRESSION_COLOUR_MAP)
     columns_name = 'residue' if task.width is None else 'column'
 
     with figures.figure_style():

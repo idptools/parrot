@@ -42,10 +42,12 @@ def report_test_results(labeled: LabeledPredictions, task: Task, output_prefix: 
 
     Always writes the predictions: "<output_prefix>_predictions.tsv", or for
     matrix tasks "<output_prefix>_predictions.npz" (one predicted matrix per
-    test sequence, named by its ID). Also writes
-    "<output_prefix>_performance_stats.txt" if `write_stats`, and the figures
-    appropriate to the task if `include_figs` (see figures.plot_test_results;
-    for residue tasks also "<output_prefix>_res_profiles.png", the true and
+    test sequence, named by its ID). If `write_stats`, also writes
+    "<output_prefix>_performance_stats.txt" and tables of the metrics of each
+    test sequence and of each range of lengths (see write_evaluation_tables()).
+    If `include_figs`, also writes the figures appropriate to the task (see
+    figures.plot_test_results; for residue tasks also
+    "<output_prefix>_res_profiles.png", the true and
     predicted values along a few test sequences, and for matrix tasks
     "<output_prefix>_matrix_examples.png", heatmaps of a few test sequences).
     Warns if the network's output for any test sequence is not finite (see
@@ -68,7 +70,7 @@ def report_test_results(labeled: LabeledPredictions, task: Task, output_prefix: 
     include_figs : bool, optional
         Whether to save figures
     write_stats : bool, optional
-        Whether to write the performance-metrics file
+        Whether to write the performance-metrics file and tables
 
     Returns
     -------
@@ -132,11 +134,14 @@ def write_evaluation_tables(labeled: LabeledPredictions, predictions: Sequence[n
     as the pooled metrics. These tables never influence training or selection.
     """
     rows = []
-    for name, sequence, true, predicted in zip(labeled.names, labeled.sequences, labeled.true_values, predictions):
+    for index, (name, sequence, true, predicted) in enumerate(zip(labeled.names, labeled.sequences,
+                                                                  labeled.true_values, predictions)):
         present, _ = labelled_values([true], [predicted], task, probabilistic)
         per_protein = {key: value for key, value in performance_metrics([true], [predicted], task, probabilistic).items()
                        if not key.startswith('Mean protein ')}
-        rows.append({'ID': name, 'length': len(sequence), 'labelled_values': len(present), **per_protein})
+        # Sequences without an ID are named as in the predictions file (see write_predictions)
+        rows.append({'ID': name or f'test{index}', 'length': len(sequence), 'labelled_values': len(present),
+                     **per_protein})
     grouped = []
     edges = (0, 50, 100, 200, 400, 800)
     for lower, upper in zip(edges, (*edges[1:], None)):
@@ -156,7 +161,7 @@ def write_evaluation_tables(labeled: LabeledPredictions, predictions: Sequence[n
             continue
         path = output_prefix + suffix
         with open(path, 'w', newline='', encoding='utf-8') as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(records[0]), delimiter='\t')
+            writer = csv.DictWriter(handle, fieldnames=list(records[0]), delimiter='\t', lineterminator='\n')
             writer.writeheader()
             writer.writerows(records)
         paths.append(path)

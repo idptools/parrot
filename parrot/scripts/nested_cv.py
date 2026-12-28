@@ -17,7 +17,7 @@ from parrot.checkpoint import save_network
 from parrot.encode_sequence import get_encoder
 from parrot.metrics import performance_metrics
 from parrot.reproducibility import set_random_seed
-from parrot.scripts import arguments, common, training_artifacts, training_parser
+from parrot.scripts import arguments, common, network_info, training_artifacts, training_parser
 from parrot.scripts.data_split import similarity_search
 from parrot.tasks import Task
 from parrot.tools import jaccard_groups, splitting
@@ -41,15 +41,33 @@ def json_value(value: Any) -> Any:
 
 
 def write_json(path: Path, value: Any) -> None:
+    """Write a value as strict JSON.
+
+    Parameters
+    ----------
+    path : Path
+        The file to write.
+    value : Any
+        What to write, converted by `json_value`.
+    """
     path.write_text(json.dumps(json_value(value), indent=2, allow_nan=False) + '\n', encoding='utf-8')
 
 
 def write_table(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Write rows as a tab-separated table with a header line; without rows, write no file.
+
+    Parameters
+    ----------
+    path : Path
+        The file to write.
+    rows : list[dict[str, Any]]
+        The rows, by column name. A column that a row lacks is left empty.
+    """
     if not rows:
         return
     fields = list(dict.fromkeys(key for row in rows for key in row))
     with path.open('w', newline='', encoding='utf-8') as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields, delimiter='\t')
+        writer = csv.DictWriter(handle, fieldnames=fields, delimiter='\t', lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)
 
@@ -92,6 +110,20 @@ def make_groups(data: list[pid.Sample], method: str, group_file: str | None, *, 
 
 
 def validate_options(args: argparse.Namespace, options: dict[str, Any]) -> None:
+    """Refuse options that nested cross-validation cannot use, before any work is done.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The arguments of ``parrot-optimize``.
+    options : dict[str, Any]
+        The training options made from them.
+
+    Raises
+    ------
+    ValueError
+        If an option does not apply to nested cross-validation.
+    """
     if args.nested_cv < 2:
         raise ValueError('--nested-cv requires at least 2 outer folds')
     if args.cv_repeats < 1:
@@ -109,7 +141,8 @@ def validate_options(args: argparse.Namespace, options: dict[str, Any]) -> None:
         raise ValueError('Nested CV locked refits do not support --recover-nonfinite; clipping and finite checks work')
 
 
-def setup(args: argparse.Namespace) -> tuple[list[pid.Sample], Task, Any, torch.device, Path, Path]:
+def setup(args: argparse.Namespace) -> tuple[list[pid.Sample], Task, Any, torch.device, Path, Path,
+                                             torch.dtype | None]:
     """Prepare fixed encodings once. All learned preprocessing is fitted later within each training partition."""
     data_file = arguments.check_file_exists(args.input_file, 'Input file')
     common.check_network_name(args.output_network)
@@ -139,18 +172,35 @@ def setup(args: argparse.Namespace) -> tuple[list[pid.Sample], Task, Any, torch.
         raise ValueError('Nested CV needs a nonempty dataset')
     encoder.check_sequences([row[1] for row in data])
     device = common.select_device(args)
-    resolve_amp(args.amp, device)
+    amp_dtype = resolve_amp(args.amp, device)
     # Validate architecture/task compatibility before allocating PLM encodings.
     from parrot.architectures import build_network
     build_network(args.architecture, len(encoder), task, training_parser.hyperparameters_from_args(args))
-    return data, task, encoder, device, model_path, out
+    return data, task, encoder, device, model_path, out, amp_dtype
 
 
-def run_nested_cv(args: argparse.Namespace, n_trials: int, options: dict[str, Any]) -> None:
+def run_nested_cv(args: argparse.Namespace, program: str, n_trials: int, options: dict[str, Any]) -> None:
+    """Run ``parrot-optimize --nested-cv``, from reading the data to the final network.
+
+    Each outer fold is searched, trained and tested on its own; a last search and
+    fit then use every row. Results are written to ``<network>_nested_cv/``, whose
+    manifest says whether the run completed.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The arguments of ``parrot-optimize``.
+    program : str
+        The name of the command that was run, recorded in the info file.
+    n_trials : int
+        Hyperparameter configurations tried by each search.
+    options : dict[str, Any]
+        The training options made from the arguments.
+    """
     validate_options(args, options)
     seed = int(args.seed if args.seed is not None else np.random.default_rng().integers(2**31))
     set_random_seed(seed)
-    data, task, encoder, device, model_path, out = setup(args)
+    data, task, encoder, device, model_path, out, amp_dtype = setup(args)
     groups, grouping = make_groups(data, args.split, args.group_file,
         jaccard_k=args.jaccard_k if args.jaccard_k is not None else 3,
         jaccard_threshold=args.jaccard_threshold if args.jaccard_threshold is not None else .3)
@@ -274,7 +324,9 @@ def run_nested_cv(args: argparse.Namespace, n_trials: int, options: dict[str, An
                         manifest=str(out / 'manifest.json'))
         save_network(str(model_path), model, encoder, metadata=metadata)
         info = model_path.with_name(model_path.stem + '_info.txt')
-        info.write_text(f'PARROT repeated nested group cross-validation\n\n'
+        provenance = '\n'.join(network_info.plain_provenance_lines(program, device, encoder,
+                                                                   args.amp, amp_dtype))
+        info.write_text(f'PARROT repeated nested group cross-validation\n\n{provenance}\n\n'
                         f'Final model: {model_path}\nTraining rows: {len(data)} (all input measurements)\n'
                         'Role: full-data refit; no independent test score for these fitted weights.\n'
                         f'Accuracy estimates: {out / "accuracy_summary.json"}\n'
@@ -291,7 +343,7 @@ def run_nested_cv(args: argparse.Namespace, n_trials: int, options: dict[str, An
             print(f'Outer-fold accuracy and predictions: {out}')
             for name, result in summary.items():
                 print(f'  {name}: mean {result["mean"]}; repeat SD {result["repeat_sd"]}')
-    except Exception as error:
+    except BaseException as error:  # including Ctrl-C, which would otherwise leave the study marked as running
         manifest.update(status='failed', failure=f'{type(error).__name__}: {error}')
         write_json(out / 'manifest.json', manifest)
         raise

@@ -18,8 +18,10 @@ Licensed under the MIT license.
 """
 
 import contextlib
+import math
 import warnings
 from collections.abc import Iterator, Sequence
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -91,7 +93,7 @@ ISOLATED_RESIDUE_MARKER_SIZE = 3.0
 # matplotlib settings applied to every figure. Arial is used if it is installed, then Helvetica, and otherwise
 # DejaVu Sans (which comes with matplotlib). Font type 42 (TrueType) keeps text as editable text in PDF and PostScript
 # files, and 'none' keeps it as text in SVG files.
-FIGURE_STYLE = {
+FIGURE_STYLE: dict[Any, Any] = {
     'font.family': 'sans-serif',
     'font.sans-serif': ['Arial', 'Helvetica', 'DejaVu Sans'],
     'pdf.fonttype': 42,
@@ -530,7 +532,8 @@ def plot_precision_recall_curve(true_classes: np.ndarray, class_probabilities: n
         fig, ax = plt.subplots(figsize=FIGURE_SIZE)
         for label, truth, probabilities in curves:
             precision, recall, _ = precision_recall_curve(truth, probabilities)
-            area = average_precision_score(truth, probabilities)
+            # Undefined for a class with no samples (scikit-learn would give 0)
+            area = average_precision_score(truth, probabilities) if truth.any() else math.nan
             ax.plot(recall, precision, label=f'{label} (area {area:.2f})')
 
         ax.set_xlim(0.0, 1.0)
@@ -567,7 +570,7 @@ def plot_confusion_matrix(true_classes: np.ndarray, predicted_classes: np.ndarra
         for row in range(num_classes):
             for column in range(num_classes):
                 colour = 'white' if counts[row, column] > darkest / 2 else 'black'
-                ax.text(column, row, f'{counts[row, column]:g}', ha='center', va='center', color=colour)
+                ax.text(column, row, f'{counts[row, column]:.0f}', ha='center', va='center', color=colour)
 
         ax.set_xticks(range(num_classes))
         ax.set_yticks(range(num_classes))

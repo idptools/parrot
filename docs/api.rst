@@ -172,6 +172,21 @@ architectures
 .. automodule:: parrot.architectures.classical
    :members:
 
+.. automodule:: parrot.architectures.conditioned_mlp
+   :members:
+
+.. automodule:: parrot.architectures.conditioned_mlp_blend
+   :members:
+
+conditioned_kernels.py and conditioned_blending.py
+--------------------------------------------------
+
+.. automodule:: parrot.conditioned_kernels
+   :members:
+
+.. automodule:: parrot.conditioned_blending
+   :members:
+
 brnn_architecture.py
 --------------------
 
@@ -224,6 +239,12 @@ training_control.py
 -------------------
 
 .. automodule:: parrot.training_control
+   :members:
+
+gradient_numerics.py
+--------------------
+
+.. automodule:: parrot.gradient_numerics
    :members:
 
 training_precision.py
@@ -280,6 +301,12 @@ hyperparameter_search.py
 .. automodule:: parrot.hyperparameter_search
    :members:
 
+nested_cv.py
+------------
+
+.. automodule:: parrot.nested_cv
+   :members:
+
 search_space.py
 ---------------
 
@@ -301,10 +328,13 @@ tools.splitting and tools.mmseqs_search
 .. automodule:: parrot.tools.mmseqs_search
    :members:
 
-tools.kmer_similarity
----------------------
+tools.kmer_similarity and tools.jaccard_groups
+----------------------------------------------
 
 .. automodule:: parrot.tools.kmer_similarity
+   :members:
+
+.. automodule:: parrot.tools.jaccard_groups
    :members:
 
 tools.preproc, tools.class_balancing and tools.dataset_warnings

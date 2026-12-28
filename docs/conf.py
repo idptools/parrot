@@ -16,15 +16,13 @@
 import os
 import sys
 sys.path.insert(0, os.path.abspath('..'))
-sys.path.insert(0, os.path.abspath('../scripts/'))
 
-import parrot
 
 
 # -- Project information -----------------------------------------------------
 
 project = 'parrot'
-copyright = ("2020, Holehouse Lab. Project structure based on the "
+copyright = ("2020-2026, Holehouse Lab. Project structure based on the "
              "Computational Molecular Science Python Cookiecutter version 1.3")
 author = 'Holehouse Lab'
 
@@ -171,7 +169,7 @@ man_pages = [
 #  dir menu entry, description, category)
 texinfo_documents = [
     (master_doc, 'parrot', 'parrot Documentation',
-     author, 'parrot', 'A bidirectional recurrent neural network framework for protein bioinformatics',
+     author, 'parrot', 'Machine learning models that map protein sequences to values',
      'Miscellaneous'),
 ]
 

@@ -36,7 +36,7 @@ Every sequence is checked against the network's encoding before anything is pred
 
 **Output:**
 
-``parrot-predict`` will produce a single text file as output, as well as status updates to the console (if ``--silent`` is not specified). This file will be formatted similarly to the original datafiles used for network training: each row contains a sequence ID (excluded if the flag ``--exclude-seq-id`` is given), an amino acid sequence, and the prediction values for that sequence. There is one output row for every sequence in `seq_file`, in the same order, so if the same sequence appears more than once (e.g. under different IDs) it will appear more than once in the output.
+``parrot-predict`` will produce a single text file as output, as well as status updates to the console (if ``--silent`` is not specified). This file will be formatted similarly to the original datafiles used for network training: each row contains a sequence ID (excluded if the flag ``--exclude-seq-id`` is given), an amino acid sequence, and the prediction values for that sequence. (For a network trained on two values per sequence, a first line starting with ``#`` names the two columns of values.) There is one output row for every sequence in `seq_file`, in the same order, so if the same sequence appears more than once (e.g. under different IDs) it will appear more than once in the output.
 
 With ``--embedding-context``, a table of where each sequence is embedded is also written next to the predictions, as ``<output>_embedded_context.tsv`` (see "Protein language model encodings").
 

@@ -4,7 +4,7 @@ Apple-silicon GPU (MPS).
 
 Every command that trains, predicts or computes embeddings (parrot-preprocess
 --encode) takes the same choice ('auto', 'cpu', 'cuda' or 'mps'), as does
-Predictor (whose default is 'cpu'). 'auto' uses the fastest device available,
+Predictor. 'auto', the default, uses the fastest device available,
 in the order CUDA, then MPS, then CPU. Asking for a device that is not
 available is an error rather than a silent fallback, because training on the
 CPU instead of a GPU can be an order of magnitude slower. On a machine with
@@ -133,7 +133,8 @@ def full_float32_precision() -> Iterator[None]:
     this context. Opt-in AMP can nest autocast inside it for the training
     forward pass; this context controls FP32 operations, not autocast dtypes.
     The previous settings are restored afterwards, so other code
-    running in the same process is unaffected. Has no effect on other devices.
+    running in the same process keeps the precision it had. Has no effect on
+    other devices.
 
     PyTorch 2.9 replaced the allow_tf32 flags with fp32_precision settings, and
     raises if a process mixes the two, so the newer settings are used wherever

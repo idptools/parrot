@@ -305,18 +305,45 @@ def check_arguments(args: argparse.Namespace) -> None:
     if args.split_method is not None:
         check_split_settings(args)
     check_matrix_options(args)
-    if args.class_balance:
-        # Checked now rather than when balancing, which comes after the (possibly long) split, and by flag name
-        # (class_balancing checks them again, by its own parameter names)
-        if not 1.0 <= args.cb_balance_threshold <= class_balancing.MAX_BALANCE_THRESHOLD:
-            raise ValueError(f'--cb-balance-threshold must be between 1 and {class_balancing.MAX_BALANCE_THRESHOLD:g}, '
-                             f'got {args.cb_balance_threshold:g}')
-        if not 0 < args.cb_max_fraction_removed < 1:
-            raise ValueError('--cb-max-fraction-removed must be between 0 and 1 (not inclusive), got '
-                             f'{args.cb_max_fraction_removed:g}')
-        if args.cb_block_size is not None and args.cb_block_size < class_balancing.MIN_BLOCK_SIZE:
-            raise ValueError(f'--cb-block-size must be at least {class_balancing.MIN_BLOCK_SIZE}, '
-                             f'got {args.cb_block_size}')
+    check_balancing_options(args)
+
+
+def check_balancing_options(args: argparse.Namespace) -> None:
+    """Check the class balancing options: their values, and that they are not given without --class-balance
+
+    --cb-shuffle-off is not checked, as it is only accepted so that older commands keep working.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments
+
+    Raises
+    ------
+    ValueError
+        For the first option that is out of range or would have no effect
+    """
+    if not args.class_balance:
+        for flag, given in (('--cb-block-size', args.cb_block_size is not None),
+                            ('--cb-max-fraction-removed',
+                             args.cb_max_fraction_removed != class_balancing.DEFAULT_MAX_FRACTION_REMOVED),
+                            ('--cb-balance-threshold',
+                             args.cb_balance_threshold != class_balancing.DEFAULT_BALANCE_THRESHOLD)):
+            if given:
+                raise ValueError(f'{flag} only applies with --class-balance')
+        return
+
+    # Checked now rather than when balancing, which comes after the (possibly long) split, and by flag name
+    # (class_balancing checks them again, by its own parameter names)
+    if not 1.0 <= args.cb_balance_threshold <= class_balancing.MAX_BALANCE_THRESHOLD:
+        raise ValueError(f'--cb-balance-threshold must be between 1 and {class_balancing.MAX_BALANCE_THRESHOLD:g}, '
+                         f'got {args.cb_balance_threshold:g}')
+    if not 0 < args.cb_max_fraction_removed < 1:
+        raise ValueError('--cb-max-fraction-removed must be between 0 and 1 (not inclusive), got '
+                         f'{args.cb_max_fraction_removed:g}')
+    if args.cb_block_size is not None and args.cb_block_size < class_balancing.MIN_BLOCK_SIZE:
+        raise ValueError(f'--cb-block-size must be at least {class_balancing.MIN_BLOCK_SIZE}, '
+                         f'got {args.cb_block_size}')
 
 
 def check_matrix_options(args: argparse.Namespace) -> None:
@@ -464,7 +491,7 @@ def check_split_settings(args: argparse.Namespace) -> None:
         mmseqs_search.find_mmseqs(args.mmseqs)  # fail before doing any work if MMseqs2 is missing
     if args.homology_coverage is not None and not 0 < args.homology_coverage <= 1:
         raise ValueError(f'--homology-coverage must be between 0 and 1, got {args.homology_coverage}')
-    if args.homology_evalue is not None and args.homology_evalue <= 0:
+    if args.homology_evalue is not None and not args.homology_evalue > 0:  # also refuses nan, which nothing can meet
         raise ValueError(f'--homology-evalue must be positive, got {args.homology_evalue}')
     sensitivity = args.mmseqs_sensitivity
     if sensitivity is not None and not MIN_MMSEQS_SENSITIVITY <= sensitivity <= MAX_MMSEQS_SENSITIVITY:
@@ -924,15 +951,20 @@ def read_groups(path: str) -> dict[str, str]:
     Raises
     ------
     ValueError
-        If a line does not have exactly two fields
+        If a line does not have exactly two fields, or a sequence ID is listed in two different groups (which could
+        then not both be kept together)
     """
-    groups = {}
+    groups: dict[str, str] = {}
     for line in process_input_data.read_tsv_raw(path):
         if len(line) != 2:
             raise ValueError(f"Lines of the groups file {path} should be '<sequence ID> <group>', found: "
                              f"{' '.join(line)}")
-        groups[line[0]] = f'group {line[1]}'
-    return groups
+        sequence_id, group = line
+        if groups.setdefault(sequence_id, group) != group:
+            raise ValueError(f'The groups file {path} lists {sequence_id} in two groups ({groups[sequence_id]} and '
+                             f'{group}). Give each sequence ID one group; to keep both groups together, give them the '
+                             'same name.')
+    return {sequence_id: f'group {group}' for sequence_id, group in groups.items()}
 
 
 def balance_classes(lines: list[Line], splits: list[str] | None, args: argparse.Namespace, output_prefix: str,

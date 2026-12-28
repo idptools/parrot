@@ -275,7 +275,8 @@ def removal_budget(num_lines: int, max_fraction_removed: float) -> int:
     int
         max_fraction_removed of the lines, rounded down
     """
-    return int(num_lines * max_fraction_removed)
+    # The tolerance keeps whole numbers whole: 100 * 0.29 is 28.999999999999996 in floating point
+    return math.floor(num_lines * max_fraction_removed * (1 + SCORE_TOLERANCE))
 
 
 def residue_balance_stop_reason(tracker: list[float], balance_threshold: float, budget: int) -> str:

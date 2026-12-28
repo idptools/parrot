@@ -1182,7 +1182,8 @@ def train_amp_batch(network: nn.Module, batch: pid.Batch, task: Task, criterion:
 
     Gradients are unscaled before checking or clipping. FP16 scaled-gradient
     overflow lowers the scale and replays the retained batch with the same
-    randomness and buffers. Eight retries are allowed; no batch is skipped.
+    randomness and buffers. Sixteen retries are allowed (see
+    training_precision.MAX_SCALE_RETRIES); no batch is skipped.
     Nonfinite forward losses and BF16 gradients use normal failure/recovery.
     """
     precision.validate_architecture(getattr(network, 'name', ''))

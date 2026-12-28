@@ -23,10 +23,15 @@ architecture hyperparameters below. With a schedule or recovery enabled,
 For two related continuous values per sequence, the opt-in ``conditioned_mlp``
 architecture shares a neural trunk and conditions the second prediction on the
 first. See :doc:`conditioned_mlp` for its paired-target input and joint loss.
+Its hyperparameters are ``--hidden-size``, the width of the shared trunk and
+second head (default 32; searched over 8-128), ``--dropout`` (default 0.2;
+searched over 0-0.5) and ``--target-scale-floor``, the smallest training
+standard deviation used to scale a target, in its units (default 0.01; not searched).
 
 ``conditioned_mlp_blend`` adds separately fitted RBF kernel-ridge predictions
 and inner-held-out blend calibration specifically for paired sequence
-regression. See :doc:`conditioned_mlp_blend` for the staged fitting workflow.
+regression. See :doc:`conditioned_mlp_blend` for the staged fitting workflow
+and the hyperparameters of its kernels.
 
 Which architecture should I use?
 ---------------------------------
@@ -142,7 +147,7 @@ Every simple model takes ``--features`` (``composition`` (default) or ``dipeptid
 
 	*  ``--alpha`` : strength of the L2 penalty on the coefficients; must be greater than 0 (default 1.0; searched over 0.001-1000 on a log scale).
 
-**svm**: support vector machine (scikit-learn's SVR for regression, SVC for classification).
+**svm**: support vector machine (scikit-learn's SVR for regression, SVC for classification). Class probabilities come from a sigmoid fitted to cross-validated scores (Platt scaling, scikit-learn's ``probability=True``).
 
 	*  ``--svm-c`` : penalty on training errors (scikit-learn's ``C``); larger values fit the training data more closely; must be greater than 0 (default 1.0; searched over 0.01-1000 on a log scale).
 	*  ``--kernel`` : ``rbf`` (default), ``linear`` or ``poly`` (``rbf`` and ``linear`` are searched).

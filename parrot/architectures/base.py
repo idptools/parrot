@@ -38,6 +38,9 @@ from parrot.architectures.layers import AttentionPool, append_log_length, masked
 from parrot.tasks import Task
 from parrot.uncertainties import MODEL_ERROR_BUFFER
 
+# The hyperparameters of the summary that sequence tasks make of each sequence (see build_readout)
+SEQUENCE_SUMMARY_HYPERPARAMETERS = ('pooling', 'attention_pooling', 'loglength_feedforward')
+
 
 class ParrotArchitecture(nn.Module):
     """Base class for every PARROT network architecture.
@@ -53,7 +56,8 @@ class ParrotArchitecture(nn.Module):
     forward(x, lengths) receives a zero-padded batch `x` of shape
     [batch_dim X padded_length X input_size] and the true length of each
     sequence (or None if the batch is unpadded). It must return a tensor of
-    shape [batch_dim X num_classes] for sequence-mapped tasks,
+    shape [batch_dim X num_classes] for sequence-mapped tasks ([batch_dim X 2]
+    for two-target regression),
     [batch_dim X padded_length X num_classes] for residue-mapped tasks, or
     [batch_dim X padded_length X width X num_classes] for matrix tasks (see
     parrot/matrices/base.py), and the output for a sequence must not depend,
@@ -81,6 +85,9 @@ class ParrotArchitecture(nn.Module):
         with uncertainties (--uncertainties; see parrot/uncertainties.py). A
         network built for such a task holds its model error in a buffer named
         uncertainties.MODEL_ERROR_BUFFER, saved with its weights.
+    supports_dual_targets : bool
+        False (default) unless the architecture predicts the two targets of a
+        paired regression task (Task.target_names; see conditioned_mlp.py).
     input_size : int
         Length of the per-residue encoding vectors.
     task : Task
@@ -125,7 +132,7 @@ class ParrotArchitecture(nn.Module):
             raise ValueError(f"The '{self.name}' architecture does not support two-target regression")
 
         super().__init__()
-        self.input_size = input_size
+        self.input_size = int(input_size)  # a plain int even if given a NumPy integer, so the network can be saved
         self.task = task
         self.hyperparameter_values = self.checked_hyperparameter_values(hyperparameter_values)
         # The model error s (see parrot/uncertainties.py): NaN until training first fits it. Filling it consumes no
@@ -168,7 +175,8 @@ class ParrotArchitecture(nn.Module):
     @classmethod
     def unused_hyperparameters(cls, task: Task, input_size: int) -> dict[str, str]:
         """Hyperparameters that have no effect, or cannot be used, for a task and encoding (parrot-optimize does not
-        search them). An architecture overrides this to declare them; by default none are declared.
+        search them). By default, the settings of the summary of each sequence are unused for residue tasks, which
+        make none; an architecture overrides this to declare others.
 
         Parameters
         ----------
@@ -182,13 +190,17 @@ class ParrotArchitecture(nn.Module):
         dict
             Why each one is not used, by name
         """
-        return {}
+        if not task.per_residue:
+            return {}
+        declared = {hyperparameter.name for hyperparameter in cls.hyperparameters}
+        return {name: 'only sequence tasks summarise each sequence as one vector'
+                for name in SEQUENCE_SUMMARY_HYPERPARAMETERS if name in declared}
 
     @classmethod
     def inactive_hyperparameters(cls, values: Mapping[str, HyperParameterValue]) -> set[str]:
         """Hyperparameters that have no effect given the values of the others (e.g. a setting of one kernel when
         another kernel is chosen). parrot-optimize gives them their default value, so configurations that differ
-        only in them count as the same. By default there are none.
+        only in them count as the same. By default, only `pooling` when attention pooling is used instead.
 
         Parameters
         ----------
@@ -200,6 +212,9 @@ class ParrotArchitecture(nn.Module):
         set of str
             The names of the hyperparameters that have no effect
         """
+        declared = {hyperparameter.name for hyperparameter in cls.hyperparameters}
+        if 'pooling' in declared and values.get('attention_pooling'):
+            return {'pooling'}
         return set()
 
     def settings_without_effect(self) -> dict[str, str]:

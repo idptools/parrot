@@ -7,6 +7,7 @@ outputs, metrics, and every command with matrix data.
 import math
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import torch
@@ -15,6 +16,7 @@ from parrot import figures, metrics, prediction, train_network
 from parrot import process_input_data as pid
 from parrot.checkpoint import load_network
 from parrot.matrices import data as matrix_data
+from parrot.matrices import figures as matrix_figures
 from parrot.matrices.output import name_matrices, write_matrix_predictions
 from parrot.parrot_exceptions import IOExceptionParrot
 from parrot.py_predictor import Predictor
@@ -186,6 +188,29 @@ def test_unreadable_matrix_file(tmp_path):
     not_npz.write_text('not an archive')
     with pytest.raises(IOExceptionParrot, match='NumPy .npz'):
         pid.parse_file(datafile, SQUARE, ignore_warnings=True, matrix_file=str(not_npz))
+
+
+@pytest.mark.parametrize('damage', ['empty', 'cut short', 'corrupted'])
+def test_a_damaged_matrix_file_is_refused_with_a_file_error(tmp_path, damage):
+    datafile, matrix_file = write_matrix_data(tmp_path, square_matrices(np.random.default_rng(10)))
+    contents = bytearray(Path(matrix_file).read_bytes())
+    if damage == 'empty':
+        contents = bytearray()
+    elif damage == 'cut short':
+        contents = contents[:len(contents) // 2]
+    else:
+        contents[80] ^= 0xff                    # within the first array's compressed values
+    Path(matrix_file).write_bytes(contents)
+
+    with pytest.raises(IOExceptionParrot, match='matrix file'):
+        pid.parse_file(datafile, SQUARE, ignore_warnings=True, matrix_file=matrix_file)
+
+
+def test_classification_heatmaps_have_a_colour_for_every_class():
+    for num_classes in (2, 10, 11, 20):
+        colour_map = plt.get_cmap(matrix_figures.classification_colour_map(num_classes))
+        colours = {colour_map(label / (num_classes - 1)) for label in range(num_classes)}
+        assert len(colours) == num_classes
 
 
 def test_a_matrix_file_of_object_arrays_is_refused_with_a_file_error(tmp_path):
@@ -471,6 +496,11 @@ def test_predictor_returns_a_matrix(run_cli, tmp_path):
     batch = predictor.predict_batch(['ACDEFG', 'KLMNPQRSTV', 'WY'], batch_size=2)
     assert [matrix.shape for matrix in batch] == [(6, 6), (10, 10), (2, 2)]
     np.testing.assert_allclose(batch[0], predicted, rtol=1e-5, atol=1e-6)
+
+    # A sequence given twice gets two separate matrices
+    first, second = predictor.predict_batch(['ACDEFG', 'ACDEFG'])
+    first[:] = 0
+    np.testing.assert_allclose(second, predicted, rtol=1e-5, atol=1e-6)
 
 
 def test_preprocess_splits_matrix_data(run_cli, tmp_path):

@@ -3,6 +3,7 @@ Tests for parrot.checkpoint: saving and loading networks, including weights-only
 files written by earlier versions of PARROT.
 """
 
+import numpy as np
 import pytest
 import torch
 
@@ -94,6 +95,17 @@ def test_checkpoint_with_text_hyperparameters(tmp_path):
 
 # ..........................................................................................
 # Weights-only files from earlier versions of PARROT
+
+def test_a_network_built_with_numpy_values_can_be_loaded(tmp_path):
+    # It was saved without complaint, but could not be loaded: "not a saved PARROT network"
+    task = Task('sequence', 1, regression_loss='huber', huber_delta=np.float64(0.5))
+    network = build_network('cnn', np.int64(20), task, {'pooling': np.str_('max'), 'attention_pooling': False})
+    path = str(tmp_path / 'network.pt')
+    save_network(path, network, get_encoder('onehot'))
+
+    loaded, _ = load_network(path)
+    assert loaded.task == task and loaded.hyperparameter_values == network.hyperparameter_values
+
 
 def save_legacy_weights(tmp_path, datatype: str, num_classes: int, input_size: int = 20) -> tuple[torch.nn.Module, str]:
     network = make_network(datatype, num_classes, input_size=input_size, hidden_size=9, num_layers=3)

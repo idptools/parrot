@@ -88,7 +88,7 @@ Training has a stochastic component, so running this multiple times will yield s
 
     Test set: loss 0.2437, Matthews Correlation Coef 0.900, F1 Score 0.934, Accuracy 0.933
     Network saved to /home/user/parrot_examples/seq_class_network.pt
-    Also written there: seq_class_network_info.txt, seq_class_network_predictions.tsv, seq_class_network_performance_stats.txt
+    Also written there: seq_class_network_info.txt, seq_class_network_predictions.tsv, seq_class_network_performance_stats.txt, seq_class_network_per_protein_metrics.tsv, seq_class_network_length_metrics.tsv
     
 First PARROT splits the data, aiming for 70% of the sequences in the training set and 15% in each of the validation and test sets (the ``--set-fractions`` flag changes these). Next we notice that there is a message warning us that our batch size is too large. This isn't super problematic and we can ignore it for now. In future runs, we will decrease our batch size using the ``--batch`` flag (by default it's set to 32, which is pretty large relative to our dataset of only 300 sequences). Also note that you can explicitly hide warning messages with the ``--ignore-warnings`` flag.
 

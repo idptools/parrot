@@ -2,9 +2,10 @@
 Shared constants and helper functions for the PARROT test suite.
 """
 
+import contextlib
 import math
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import numpy as np
@@ -340,11 +341,26 @@ def tf32_settings() -> tuple[bool | str, ...]:
     return torch.backends.cudnn.allow_tf32, torch.backends.cuda.matmul.allow_tf32
 
 
-def allow_tf32_everywhere(monkeypatch: Any) -> None:
-    """Allow TF32 everywhere for one test (PyTorch's own default allows it for cuDNN only)."""
+@contextlib.contextmanager
+def tf32_allowed_everywhere() -> Iterator[None]:
+    """Allow TF32 everywhere inside a `with` block (PyTorch's own default allows it for cuDNN only)
+
+    pytest's monkeypatch cannot restore most of these settings: PyTorch
+    computes them as they are read, and recent versions of pytest try to
+    delete such an attribute rather than set it back.
+    """
     if NEW_PRECISION_API:
-        for setting in (torch.backends.cuda.matmul, torch.backends.cudnn.conv, torch.backends.cudnn.rnn):
-            monkeypatch.setattr(setting, 'fp32_precision', 'tf32')
+        name, allowed = 'fp32_precision', 'tf32'
+        settings = [torch.backends.cuda.matmul, torch.backends.cudnn.conv, torch.backends.cudnn.rnn]
     else:
-        monkeypatch.setattr(torch.backends.cudnn, 'allow_tf32', True)
-        monkeypatch.setattr(torch.backends.cuda.matmul, 'allow_tf32', True)
+        name, allowed = 'allow_tf32', True
+        settings = [torch.backends.cudnn, torch.backends.cuda.matmul]
+
+    previous = [getattr(setting, name) for setting in settings]
+    for setting in settings:
+        setattr(setting, name, allowed)
+    try:
+        yield
+    finally:
+        for setting, value in zip(settings, previous):
+            setattr(setting, name, value)

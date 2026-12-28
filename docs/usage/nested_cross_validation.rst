@@ -65,7 +65,9 @@ Grouping alternatives
   sequence is not masked. An optional ``--group-file`` is merged transitively.
   This composition-based grouping differs from the alignment-based ``kmer``
   search and is not evidence of homology separation. No prior study or group
-  file is required. These two tuning options apply only to nested Jaccard mode.
+  file is required. These two tuning options apply only to nested Jaccard mode;
+  ``--jaccard-k`` is between 1 and 8, and ``--jaccard-threshold`` above 0 and at
+  most 1.
 * ``--split random`` groups exact duplicates; with ``--group-file`` it also
   preserves supplied groups. Without biological grouping, this estimates
   transfer to unseen sequences under that weaker separation criterion.
@@ -124,7 +126,8 @@ No training-set accuracy is presented as an independent test estimate.
 
 * ``manifest.json``: input/group-file checksums, seed, environment, encoding,
   options, group counts and every outer/inner split in zero-based row indices.
-  It records running, complete or failed status.
+  It records running, complete or failed status (a run stopped with Ctrl-C is
+  recorded as failed).
 * ``groups.tsv``: final group identity for each measurement (one-based data row).
 * ``oof_predictions.tsv``: every repeat/fold/row/group and its true/predicted
   values as JSON scalars or arrays; paired arrays follow saved target order.

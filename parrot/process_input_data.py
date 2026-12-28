@@ -86,6 +86,9 @@ Sample = list[Any]
 # otherwise become part of the first field)
 TEXT_ENCODING = 'utf-8-sig'
 
+# The column of a paired-regression .csv file that holds the sequences (column names are compared in lower case)
+CSV_SEQUENCE_COLUMN = 'sequence'
+
 # Decides which samples go in each set: given the parsed data, returns the (training, validation, test) indices
 SetAssigner = Callable[[list[Sample]], tuple[np.ndarray, np.ndarray, np.ndarray]]
 
@@ -381,8 +384,30 @@ def parse_sequence_value(values: list[str]) -> float:
     return value
 
 
-def read_paired_csv(path: str, task: Task, exclude_seq_id: bool) -> list[list[str]] | None:
-    """Read a headered CSV for paired regression; preserve whitespace files with a .csv suffix."""
+def read_headered_csv(path: str) -> list[list[str]] | None:
+    """The rows of a comma-separated file of sequences and paired values, starting with its header
+
+    Blank rows and rows starting with '#' are skipped.
+
+    Parameters
+    ----------
+    path : str
+        The file
+
+    Returns
+    -------
+    list of list of str, or None
+        The header (in lower case) and then each data row, every one as long
+        as the header; or None if the file is not comma-separated (e.g. a
+        whitespace-separated datafile with a .csv name)
+
+    Raises
+    ------
+    IOExceptionParrot
+        If the file is not a valid CSV, its column names are empty or not
+        distinct, it has no 'sequence' column, or a row has the wrong number
+        of columns or no sequence
+    """
     try:
         with open(path, encoding=TEXT_ENCODING, newline='') as handle:
             rows = [[cell.strip() for cell in row] for row in csv.reader(handle, strict=True)
@@ -394,15 +419,51 @@ def read_paired_csv(path: str, task: Task, exclude_seq_id: bool) -> list[list[st
     header = [name.casefold() for name in rows[0]]
     if len(set(header)) != len(header) or any(not name for name in header):
         raise parrot_exceptions.IOExceptionParrot('Paired-target CSV needs distinct, nonempty column names')
-    names = ['sequence', *(name.casefold() for name in task.target_names or ())]
+    if CSV_SEQUENCE_COLUMN not in header:
+        raise parrot_exceptions.IOExceptionParrot(f"Paired-target CSV requires a '{CSV_SEQUENCE_COLUMN}' column")
+    for number, row in enumerate(rows[1:], start=1):
+        if len(row) != len(header):
+            raise parrot_exceptions.IOExceptionParrot(f'CSV data row {number} has {len(row)} columns; '
+                                                      f'expected {len(header)}')
+        if not row[header.index(CSV_SEQUENCE_COLUMN)]:
+            raise parrot_exceptions.IOExceptionParrot(f'CSV data row {number} has no sequence')
+    return [header, *rows[1:]]
+
+
+def read_paired_csv(path: str, task: Task, exclude_seq_id: bool) -> list[list[str]] | None:
+    """Read a headered CSV for paired regression as the fields of a datafile: ID, sequence and the two values
+
+    Parameters
+    ----------
+    path : str
+        The file
+    task : Task
+        The paired regression task, whose target names are the columns read
+    exclude_seq_id : bool
+        True to ignore any 'ID' column
+
+    Returns
+    -------
+    list of list of str, or None
+        [ID, sequence, first value, second value] for each data row, or None
+        if the file is not comma-separated (see read_headered_csv())
+
+    Raises
+    ------
+    IOExceptionParrot
+        If the file cannot be read as a CSV (see read_headered_csv()), or has
+        no column for one of the targets
+    """
+    rows = read_headered_csv(path)
+    if rows is None:
+        return None
+    header = rows[0]
+    names = [CSV_SEQUENCE_COLUMN, *(name.casefold() for name in task.target_names or ())]
     if any(name not in header for name in names):
         raise parrot_exceptions.IOExceptionParrot('Paired-target CSV requires columns: ' + ', '.join(names))
     columns = [header.index(name) for name in names]
     lines = []
     for number, row in enumerate(rows[1:], start=1):
-        if len(row) != len(header):
-            raise parrot_exceptions.IOExceptionParrot(f'CSV data row {number} has {len(row)} columns; '
-                                                      f'expected {len(header)}')
         name = '' if exclude_seq_id else row[header.index('id')] if 'id' in header else f'row_{number}'
         lines.append([name, *(row[index] for index in columns)])
     return lines
@@ -692,6 +753,8 @@ def pad_sequence_vectors(seq_vectors: list[torch.Tensor], names: list[str] | Non
     ----------
     seq_vectors : list of torch.Tensor
         Encoded sequences, each of shape [sequence_length X input_size]
+    names : list of str, optional
+        The sequences' IDs, for error messages (default: their positions in the batch)
 
     Returns
     -------
@@ -700,6 +763,11 @@ def pad_sequence_vectors(seq_vectors: list[torch.Tensor], names: list[str] | Non
         where padded_length = padded_batch_length(longest sequence length)
     torch.Tensor
         The true (unpadded) length of each sequence in the batch
+
+    Raises
+    ------
+    ValueError
+        If an encoded value is not finite, or is too large for float32
     """
 
     lengths = [len(vector) for vector in seq_vectors]
@@ -732,6 +800,8 @@ def pad_targets(targets: list[Any], task: Task, padded_length: int, names: list[
         The task the targets are for
     padded_length : int
         The length the batch's sequences were padded to
+    names : list of str, optional
+        The sequences' IDs, for error messages (default: their positions in the batch)
 
     Returns
     -------
@@ -747,6 +817,12 @@ def pad_targets(targets: list[Any], task: Task, padded_length: int, names: list[
         Regression with uncertainties: the same, with a last dimension of 2
         holding each value and its SD (0 at padded positions).
         Matrix data: see matrices.data.pad_matrix_targets.
+
+    Raises
+    ------
+    ValueError
+        If a value (or SD) is too large for float32, or a sequence of paired
+        regression does not have two finite values
     """
 
     if not task.is_classification:
@@ -1390,7 +1466,9 @@ def identical_sequence_folds(data: list[Sample], samples: np.ndarray,
     ValueError
         If there are fewer than two folds, or fewer distinct sequences than folds
     """
-    return cross_validation_folds(samples, n_folds, groups=[data[index][1] for index in samples])
+    # An object array, as a NumPy string array pads every sequence to the length of the longest
+    sequences = np.array([data[index][1] for index in samples], dtype=object)
+    return cross_validation_folds(samples, n_folds, groups=sequences)
 
 
 def split_data_cv(data_file: str, task: Task, encoder: SequenceEncoder | None = None, exclude_seq_id: bool = False,

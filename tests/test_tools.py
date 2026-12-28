@@ -62,6 +62,11 @@ def test_regression_warnings(capsys):
     assert capsys.readouterr().out == ''
 
 
+def test_identical_values_are_not_checked_for_skew(recwarn):
+    dataset_warnings.check_regression_values([['x', 'A', 1.1], ['y', 'C', 1.1], ['z', 'D', 1.1]])
+    assert not recwarn.list                     # SciPy warned that the calculation was unreliable
+
+
 
 # ..........................................................................................
 # preproc
@@ -381,3 +386,9 @@ def test_sequence_class_balance_already_balanced():
     lines = make_sequence_lines([20, 19, 18])
     new_lines = class_balancing.run_class_balance_sequences(list(lines))
     assert sorted(new_lines) == sorted(lines)
+
+
+@pytest.mark.parametrize('num_lines, fraction, budget', [(100, 0.29, 29), (100, 0.57, 57), (10, 0.25, 2), (3, 0.25, 0)])
+def test_removal_budget_is_rounded_down_but_keeps_whole_numbers(num_lines, fraction, budget):
+    # 100 * 0.29 is 28.999999999999996 in floating point
+    assert class_balancing.removal_budget(num_lines, fraction) == budget

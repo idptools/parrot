@@ -128,10 +128,12 @@ class TrainingOptions:
 
     @property
     def controls_lr(self) -> bool:
+        """Whether the learning rate can change during training (a schedule, warmup or recovery)."""
         return self.lr_schedule != 'fixed' or self.lr_warmup_epochs > 0 or self.recover_nonfinite > 0
 
     @property
     def active(self) -> bool:
+        """Whether any option differs from PARROT's default training."""
         return (self.equal_protein_weighting or self.controls_lr or self.optimizer != 'adam'
                 or self.weight_decay != 0 or self.amp != 'off')
 
@@ -151,6 +153,19 @@ class TrainingOptions:
         return self
 
     def validate_task(self, task: Task) -> None:
+        """Refuse options that do not suit the task.
+
+        Parameters
+        ----------
+        task : Task
+            What the network predicts.
+
+        Raises
+        ------
+        ValueError
+            If proteins are to be weighted equally for a task with one value per
+            sequence, where they already are.
+        """
         if self.equal_protein_weighting and not (task.per_residue or task.is_matrix):
             raise ValueError('Equal-protein weighting applies to residue or matrix tasks, not sequence tasks')
 
@@ -246,6 +261,7 @@ class LearningRateController:
 
     @property
     def lrs(self) -> list[float]:
+        """The optimizer's present learning rates, one per parameter group."""
         return [float(group['lr']) for group in self.optimizer.param_groups]
 
     def prepare_epoch(self, epoch: int) -> None:
@@ -285,10 +301,19 @@ class LearningRateController:
         return targets
 
     def state_dict(self) -> dict[str, Any]:
+        """Everything needed to continue the schedule: the base rates, reductions after rollbacks and plateau counts."""
         return {'base_lrs': list(self.base_lrs), 'recovery_scale': self.recovery_scale,
                 'plateau': None if self.plateau is None else copy.deepcopy(self.plateau.state_dict())}
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
+        """Continue from a schedule saved with `state_dict`.
+
+        Parameters
+        ----------
+        state : dict[str, Any]
+            The saved state. The optimizer's own learning rates are restored with the
+            optimizer, not here.
+        """
         self.base_lrs = list(state['base_lrs'])
         self.recovery_scale = state['recovery_scale']
         if self.plateau is not None and state['plateau'] is not None:
@@ -314,6 +339,33 @@ class EpochSnapshot:
     def capture(cls, network: torch.nn.Module, optimizer: torch.optim.Optimizer,
                 controller: LearningRateController, loaders: tuple[DataLoader, ...],
                 device: str | torch.device, precision: TrainingPrecision | None = None) -> 'EpochSnapshot':
+        """Copy everything that training changes, so that an epoch can be replayed.
+
+        Parameters
+        ----------
+        network : torch.nn.Module
+            The network being trained.
+        optimizer : torch.optim.Optimizer
+            Its optimizer.
+        controller : LearningRateController
+            Its learning-rate schedule.
+        loaders : tuple[DataLoader, ...]
+            The loaders whose random generators are copied.
+        device : str or torch.device
+            Where the network trains.
+        precision : TrainingPrecision or None
+            The mixed-precision state, if it is used.
+
+        Returns
+        -------
+        EpochSnapshot
+            The copy, held on the CPU.
+
+        Raises
+        ------
+        ValueError
+            If a loader uses worker processes, whose random state cannot be copied.
+        """
         selected = torch.device(device)
         generators = []
         seen = set()
@@ -336,6 +388,19 @@ class EpochSnapshot:
 
     def restore(self, network: torch.nn.Module, optimizer: torch.optim.Optimizer,
                 controller: LearningRateController, precision: TrainingPrecision | None = None) -> None:
+        """Put the network, optimizer, schedule and random generators back as they were.
+
+        Parameters
+        ----------
+        network : torch.nn.Module
+            The network to restore.
+        optimizer : torch.optim.Optimizer
+            Its optimizer.
+        controller : LearningRateController
+            Its learning-rate schedule.
+        precision : TrainingPrecision or None
+            The mixed-precision state, if it is used.
+        """
         network.load_state_dict(self.model)
         # load_state_dict can retain CPU tensor references, so each replay gets fresh optimizer buffers.
         optimizer.load_state_dict(copy.deepcopy(self.optimizer))

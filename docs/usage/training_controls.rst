@@ -302,7 +302,8 @@ nonfinite post-update state stops or enters the separately enabled rollback.
 
 FP16 uses dynamic loss scaling. If scaled gradients overflow, PARROT lowers the
 scale and replays the same retained batch with its original randomness and
-buffers, allowing at most eight scaling retries. It never silently discards
+buffers, allowing at most sixteen scaling retries, which takes the scale from
+its initial 65536 down to 1. It never silently discards
 the batch. Nonfinite forward losses, nonfinite BF16 gradients and exhausted
 scaling retries stop or enter the separately enabled epoch recovery. Scaler
 state continues across search stages and is included in disk and rollback

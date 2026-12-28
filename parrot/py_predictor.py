@@ -107,6 +107,9 @@ class Predictor():
     embed_in_isolation : bool
         True if a sequence predicted without its full-length protein is
         embedded on its own (networks trained with --embedding-context only).
+    case_sensitive : bool
+        True if the network's encoding defines lowercase characters (encoding
+        files only), so sequences are not converted to uppercase.
     """
 
     def __init__(self, saved_weights: str | Path, dtype: str | None = None, device: str = 'auto',
@@ -191,6 +194,10 @@ class Predictor():
                              'network was trained on sequences each embedded on its own')
         self.embed_in_isolation = embed_in_isolation
 
+        # Protein language models read uppercase letters only, and have no alphabet to look through
+        self.case_sensitive = (not isinstance(self.encoder, plm.PLMEncoder)
+                               and any(character.islower() for character in self.encoder.alphabet))
+
         self.dtype = network_task.datatype
         self.n_classes = network_task.num_classes
         self.task = network_task.problem_type
@@ -203,7 +210,8 @@ class Predictor():
         Parameters
         ----------
         seq : str
-            Sequence (converted to uppercase before encoding)
+            Sequence (converted to uppercase before encoding, unless the network's own encoding file defines lowercase
+            characters)
         full_length : str, optional
             Networks trained with --embedding-context only (and required for
             them, unless the Predictor was created with embed_in_isolation=True):
@@ -217,10 +225,11 @@ class Predictor():
         Returns
         -------
         np.ndarray
-            Regression: a 1D array of one value (sequence networks) or one value
-            per residue, as earlier versions of PARROT returned it (parrot-predict
-            writes a sequence network's value as a single number instead), or
-            the predicted matrix (matrix networks).
+            Regression: a 1D array of one value (sequence networks; two for
+            networks trained on two targets) or one value per residue, as
+            earlier versions of PARROT returned it (parrot-predict writes a
+            sequence network's value as a single number instead), or the
+            predicted matrix (matrix networks).
             Classification: the probability of each class, with shape
             [num_classes] (sequence networks), [len(seq) X num_classes] (residue
             networks) or [len(seq) X width X num_classes] (matrix networks).
@@ -232,12 +241,12 @@ class Predictor():
             --embedding-context (without embed_in_isolation), or given for one
             trained without it; if `start` is given without `full_length`; if
             `seq` cannot be placed in `full_length` (see
-            embedding_context.locate_fragment()); or if `seq` cannot be encoded
-            (it has a residue the network's encoding cannot read or, for
-            NARDINI features, is too short)
+            embedding_context.locate_fragment()); or if `seq` is empty or
+            cannot be encoded (it has a residue the network's encoding cannot
+            read or, for NARDINI features, is too short)
         """
 
-        seq = seq.upper()
+        seq = self._sequence_to_encode(seq)
         self._use_contexts({seq: self._context_of(seq, full_length, start)})
         output = prediction.predict_sequences(self.network, [seq], self.encoder, self.device)[seq]
         return self._prediction_from_output(output)
@@ -275,7 +284,7 @@ class Predictor():
         Parameters
         ----------
         sequences : list of str
-            Sequences (each converted to uppercase before encoding)
+            Sequences (each converted to uppercase before encoding, as in predict())
         full_lengths : list of str or None, optional
             Networks trained with --embedding-context only (and required for
             them, unless the Predictor was created with embed_in_isolation=True):
@@ -312,10 +321,10 @@ class Predictor():
         ValueError
             If `batch_size` is less than 1; `full_lengths` is missing for a network trained with --embedding-context
             (without embed_in_isolation) or given for one trained without it, or `starts` is given without
-            `full_lengths`; `full_lengths` or `starts` does not have one entry per sequence; a sequence cannot be
-            encoded (it has a residue the network's encoding cannot read or, for NARDINI features, is too short); a
-            sequence cannot be embedded as predict() would embed it (the message gives its position in `sequences`);
-            or a sequence given more than once is given different full-length contexts (its embedding is computed
+            `full_lengths`; `full_lengths` or `starts` does not have one entry per sequence; a sequence is
+            empty or cannot be encoded (it has a residue the network's encoding cannot read or, for NARDINI
+            features, is too short); a sequence cannot be embedded as predict() would embed it (the message gives
+            its position in `sequences`); or a sequence given more than once is given different full-length contexts (its embedding is computed
             once, so it needs one context)
         RuntimeError
             If the disk does not have room for the PLM embeddings (see PLMEncoder.prepare())
@@ -326,18 +335,46 @@ class Predictor():
         if batch_size < 1:
             raise ValueError(f'batch_size must be at least 1, got {batch_size}')
 
-        uppercase_sequences = [seq.upper() for seq in sequences]
+        sequences_to_encode = []
+        for index, seq in enumerate(sequences):
+            try:
+                sequences_to_encode.append(self._sequence_to_encode(seq))
+            except ValueError as problem:
+                raise ValueError(f'sequences[{index}]: {problem}') from None
 
         # Every sequence is checked and placed before anything is encoded or predicted, so a mistake in any of them
         # stops the batch at once (and a mistake in the other arguments is found even when there are no sequences)
-        self.encoder.check_sequences(uppercase_sequences)
-        contexts = self._contexts_of_batch(uppercase_sequences, full_lengths, starts)
-        if not uppercase_sequences:
+        self.encoder.check_sequences(sequences_to_encode)
+        contexts = self._contexts_of_batch(sequences_to_encode, full_lengths, starts)
+        if not sequences_to_encode:
             return []
         self._use_contexts(contexts)
 
-        outputs = self._encode_and_predict(uppercase_sequences, batch_size, show_progress)
-        return [self._prediction_from_output(outputs[seq]) for seq in uppercase_sequences]
+        outputs = self._encode_and_predict(sequences_to_encode, batch_size, show_progress)
+        return [self._prediction_from_output(outputs[seq]) for seq in sequences_to_encode]
+
+    def _sequence_to_encode(self, seq: str) -> str:
+        """A sequence as the network's encoder reads it: in uppercase, unless its encoding tells the cases apart
+
+        Only an encoding file can define lowercase characters (e.g. s for phosphoserine). Such a network was trained on
+        the sequences as they were written, so their case is kept, as parrot-predict does.
+
+        Parameters
+        ----------
+        seq : str
+
+        Returns
+        -------
+        str
+
+        Raises
+        ------
+        ValueError
+            If the sequence is empty
+        """
+        if not seq:
+            raise ValueError('The sequence is empty')
+        return seq if self.case_sensitive else seq.upper()
 
     def _encode_and_predict(self, sequences: list[str], batch_size: int,
                             show_progress: bool) -> dict[str, np.ndarray]:
@@ -346,7 +383,7 @@ class Predictor():
         Parameters
         ----------
         sequences : list of str
-            The (uppercase) sequences to predict
+            The sequences to predict (see _sequence_to_encode())
         batch_size : int
             Number of sequences run through the network at once
         show_progress : bool
@@ -382,7 +419,7 @@ class Predictor():
         Parameters
         ----------
         sequences : list of str
-            The (uppercase) sequences to predict
+            The sequences to predict (see _sequence_to_encode())
         batch_size : int
             Number of sequences run through the network at once
         show_progress : bool
@@ -413,7 +450,8 @@ class Predictor():
         if self.n_classes > 1:
             return prediction.output_to_prediction(output, self.network.task, probabilistic=True)
         if self.network.task.is_matrix:
-            return prediction.output_to_prediction(output, self.network.task)
+            # A copy, so that a sequence given twice gets two separate matrices
+            return prediction.output_to_prediction(output, self.network.task).copy()
 
         return np.asarray(output).flatten()
 
@@ -424,7 +462,7 @@ class Predictor():
         Parameters
         ----------
         sequences : list of str
-            The (uppercase) sequences to predict
+            The sequences to predict (see _sequence_to_encode())
         full_lengths : list of str or None, or None
             The full-length protein of each sequence (see predict_batch())
         starts : list of int or None, or None
@@ -503,7 +541,7 @@ class Predictor():
         Parameters
         ----------
         seq : str
-            The (uppercase) sequence to predict
+            The sequence to predict (see _sequence_to_encode())
         full_length : str or None
             The full-length protein it was cut from
         start : int or None

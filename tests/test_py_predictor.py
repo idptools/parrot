@@ -130,6 +130,33 @@ def test_predictor_accepts_lowercase(tmp_path):
     np.testing.assert_allclose(predictor.predict('acdef'), predictor.predict('ACDEF'))
 
 
+@pytest.mark.parametrize('standardized', [False, True])
+def test_predictor_keeps_the_case_an_encoding_file_tells_apart(tmp_path, standardized):
+    # s (e.g. phosphoserine) used to be predicted as S, unlike in training and by parrot-predict
+    rng = np.random.default_rng(0)
+    encoder = encode_sequence.UserEncoder(table={residue: rng.random(5).tolist() for residue in 'ACDEFSTYsty'})
+    if standardized:
+        encoder = encode_sequence.StandardizedEncoder(encoder)
+    network = build_network('brnn', len(encoder), Task('sequence', 1), {'hidden_size': 5})
+    path = str(tmp_path / 'network.pt')
+    save_network(path, network, encoder)
+    predictor = py_predictor.Predictor(path)
+
+    modified, unmodified = predictor.predict('ACsDEF'), predictor.predict('ACSDEF')
+    np.testing.assert_allclose(modified, raw_output(network, encoder, 'ACsDEF'), rtol=1e-5)
+    assert not np.allclose(modified, unmodified)
+    np.testing.assert_allclose(predictor.predict_batch(['ACsDEF', 'ACSDEF']), [modified, unmodified], rtol=1e-5)
+
+
+def test_predictor_refuses_an_empty_sequence(tmp_path):
+    # Batched with others, it was given a prediction of nan
+    predictor = py_predictor.Predictor(save_checkpoint(tmp_path, Task('sequence', 1))[2])
+    with pytest.raises(ValueError, match='The sequence is empty'):
+        predictor.predict('')
+    with pytest.raises(ValueError, match=r'sequences\[1\]: The sequence is empty'):
+        predictor.predict_batch(['ACDEF', ''])
+
+
 def test_predictor_rejects_invalid_residue(tmp_path):
     _, _, path = save_checkpoint(tmp_path, Task('sequence', 1))
     with pytest.raises(ValueError, match='Invalid amino acid'):

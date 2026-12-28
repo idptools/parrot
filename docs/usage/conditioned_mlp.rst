@@ -17,6 +17,10 @@ target. Comment lines begin with ``#``::
     protein2 KKKAAADDDEEEFFFGG 0.60 0.83
     protein3 MLKDEAAKKLLDE 0.42 0.68
 
+A comma-separated file whose name ends in ``.csv`` also works, with a header
+line naming a ``sequence`` column, a column for each of ``--target-names`` and,
+optionally, an ``ID`` column.
+
 A real dataset needs enough independent sequences for training, validation
 and testing. Both targets must be finite numbers in their original units.
 Missing targets, classification, residue/matrix targets and measurement
@@ -33,15 +37,17 @@ uncertainties are unsupported for this architecture.
 
 The PLM example requires PARROT's ``plm`` extra. Any PARROT encoding works;
 omit ``--encode`` for one-hot encoding. ``--target-names`` defaults to
-``target1 target2`` and is offered only for this architecture. Names must be
-distinct (ignoring case), start with a letter, and contain only letters, digits and underscores.
+``target1 target2`` and is offered only for this architecture and
+:doc:`conditioned_mlp_blend`. Names must be distinct (ignoring case), start with
+a letter, and contain only letters, digits and underscores.
 The first name identifies the first value column. ``--exclude-seq-id`` accepts
 ``sequence first_value second_value`` rows.
 
 Use the usual similarity-aware split methods or a supplied split file to keep
 related sequences together. ``parrot-optimize conditioned_mlp`` also supports
-this data, including ``--cv-folds``. Preprocessing is fitted separately within
-each fold's training partition. Training controls, ``--checkpoint``,
+this data, including ``--cv-folds``: it searches ``--hidden-size`` (8-128),
+``--dropout`` (0-0.5) and the initial learning rate. Preprocessing is fitted
+separately within each fold's training partition. Training controls, ``--checkpoint``,
 ``--training-log`` and ``--resume`` apply as usual.
 
 Architecture and objective
@@ -96,7 +102,8 @@ with both values on each row.
 Statistics report Pearson/Spearman correlation, MAE, RMSE, signed error and
 R2 separately for each target, in original units. Length and per-protein
 tables also separate targets; correlations and R2 are undefined for a single
-protein. ``--include-figs`` writes one scatterplot per target. The info file
+protein. ``--include-figs`` writes the training and validation loss per epoch,
+and a scatterplot and a density plot for each target. The info file
 records conditioning order, fitted target means/scales and the joint loss.
 
 .. code-block:: python

@@ -65,6 +65,7 @@ def test_search_space_dimensions():
     ('unet2d', Task('matrix', 1), 20, []),
     ('svm', Task('sequence', 1), 20, []),
     ('svm', Task('sequence', 1), 1280, ['features']),          # e.g. ESM-2 embeddings: no dipeptide features
+    ('cnn', Task('residues', 1), 20, []),                      # its pooling is not used, but is never searched
 ])
 def test_hyperparameters_without_effect_are_not_searched(architecture, task, input_size, unused):
     space = hs.SearchSpace(architecture, task=task, input_size=input_size)
