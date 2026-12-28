@@ -13,6 +13,7 @@ Licensed under the MIT license.
 """
 
 import math
+from typing import List
 
 import numpy as np
 import torch
@@ -158,7 +159,8 @@ def __parse_lines(lines, datatype, validate=True):
 # .................................................................
 #
 #
-def parse_file(tsvfile, datatype, problem_type, num_classes, excludeSeqID=False, ignoreWarnings=False):
+def parse_file(tsvfile: str, datatype: str, problem_type: str, num_classes: int,
+               excludeSeqID: bool = False, ignoreWarnings: bool = False) -> List[list]:
     """Parse a datafile containing sequences and values.
 
     Each line of of the input tsv file contains a sequence of amino acids, a value
@@ -175,8 +177,8 @@ def parse_file(tsvfile, datatype, problem_type, num_classes, excludeSeqID=False,
     len(sequence) series of whitespace-separated numbers if it is 'residues'.
 
     If `problem_type` is 'regression', then each value can be any real number. But
-    if it is 'classification' then each value should be an integer in the range
-    [0-N] where N is the number of classes.
+    if it is 'classification' then each value should be an integer from 0 to N-1,
+    where N is the number of classes (so a 3-class problem uses labels 0, 1 and 2).
 
     Parameters
     ----------
@@ -188,6 +190,10 @@ def parse_file(tsvfile, datatype, problem_type, num_classes, excludeSeqID=False,
     problem_type : str
             Description of the machine-learning task. Providing a string other than
             'regression' or 'classification' will produce unintended behavior.
+    num_classes : int
+            Number of classes for a classification problem (put 1 for regression).
+            Only used to check class labels are in range when `problem_type` is
+            'classification'.
     excludeSeqID : bool, optional
             Boolean indicating whether or not each line in `tsvfile` has a sequence ID
             (default is False)
@@ -200,9 +206,15 @@ def parse_file(tsvfile, datatype, problem_type, num_classes, excludeSeqID=False,
     list of lists
             A list representing the entire `tsvfile`. Each inner list corresponds to a
             single line in the file and has the format [seqID, sequence, values].
+
+    Raises
+    ------
+    ValueError
+            If `problem_type` is 'classification' and any class label falls outside
+            0 to `num_classes` - 1.
     """
 
-    # read in and parse the TSV file. 
+    # read in and parse the TSV file.
     lines  = read_tsv_raw(tsvfile)
 
     # Add a dummy seqID if none are provided
@@ -237,7 +249,7 @@ def parse_file(tsvfile, datatype, problem_type, num_classes, excludeSeqID=False,
 
                 # Validate that all of the class labels are valid
                 if sample[2] >= num_classes or sample[2] < 0:
-                    raise ValueError(f"Invalid class label on entry {sample[0]}.\nClass label was {sample[2]} but must be between 0 and {num_classes}")
+                    raise ValueError(f"Invalid class label on entry {sample[0]}.\nClass label was {sample[2]} but must be between 0 and {num_classes - 1} for a {num_classes}-class problem")
 
         else:
             for sample in data:
@@ -245,7 +257,7 @@ def parse_file(tsvfile, datatype, problem_type, num_classes, excludeSeqID=False,
                 test = np.array(sample[2])
 
                 if np.any(test < 0) or np.any(test >= num_classes):
-                    raise ValueError(f"Invalid class label on entry {sample[0]}.\nClass labels must be between 0 and {num_classes}")
+                    raise ValueError(f"Invalid class label on entry {sample[0]}.\nClass labels must be between 0 and {num_classes - 1} for a {num_classes}-class problem")
 
 
     return data

@@ -27,7 +27,22 @@ from parrot.tools import preproc
 #
 #
 # Parse the command line arguments
-def main():
+def main() -> None:
+    """Entry point for parrot-preprocess.
+
+    Reads a PARROT datafile, applies whichever clean-up steps were requested on
+    the command line (duplicate removal, class recoding, class balancing) and
+    writes the result to a new datafile. Run ``parrot-preprocess -h`` for the
+    full list of options.
+
+    Returns
+    -------
+    None
+        Writes the processed datafile to ``output_data_file``. With
+        ``--recode-classes`` it also writes ``class_mapping.txt``, and with
+        ``--class-balance`` on residue data ``class_balance_trace.csv``, both
+        into the current working directory.
+    """
 
     parser = argparse.ArgumentParser(description='parrot-preprocess is a file manipulation tool for generating input files for parrot-predict')    
 
@@ -104,7 +119,7 @@ def main():
                                                                               balance_threshold=args.cb_balance_threshold,
                                                                               block_size=args.cb_block_size, 
                                                                               max_fraction_removed=args.cb_max_fraction_removed,
-                                                                              shuffle_data = args.cb_shuffle_off,
+                                                                              shuffle_data = not args.cb_shuffle_off,
                                                                               verbose=args.verbose)
 
                 with open('class_balance_trace.csv','w') as fh:

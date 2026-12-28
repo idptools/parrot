@@ -2,11 +2,14 @@
 
 # PARROT: Protein Analysis using RecuRrent neural networks On Training data
 
-**PARROT** encodes a computationally-robust bidirectional recurrent neural network (BRNN) behind an easy-to-use commandline interface. PARROT is well-suited for a variety of protein bioinformatics tasks. With only an input data file containing sequences and mapped values, the user can automatically train a network for whatever purpose. This trained network can then be applied to new, unlabeled data to generate predictions and generate biological hypotheses.
+**PARROT** encodes a computationally robust bidirectional recurrent neural network (BRNN) behind an easy-to-use command-line interface. PARROT is well-suited for a variety of protein bioinformatics tasks. With only an input data file containing sequences and mapped values, the user can automatically train a network for whatever purpose. This trained network can then be applied to new, unlabeled data to generate predictions and generate biological hypotheses.
 
 This package can handle regression and classification ML problems, as well as sequence-mapped and residue-mapped input data.
 
-#### Version 1.7.6 [Ma 2025]
+#### Version 1.7.7 [Dec 2026]
+
+**NOTE**: Version 1.7.7 will be the FINAL parrot release ahead of PARROT2! Coming in 2027!
+
 ## Installation:
 
 PARROT is available through GitHub or the Python Package Index (PyPI). To install the base version of PARROT through PyPI, run
@@ -67,7 +70,7 @@ Before data can be integrated into training a PARROT network, it must be formatt
 	.
 	.  
 	seqIDM seqM seqMdata1 <seqMdata2> <seqMdata3> ... <seqMdataNM>
-  
+
 Where Ni is the length of sequence i, and M is the total number of labeled sequences. Items must be whitespace-separated.
 For **sequence-mapped data** (i.e. each sequence constitutes a *single datapoint*), each row will only contain three columns.
 
@@ -76,7 +79,7 @@ Note that it is not required that sequences are the same length. For example, if
 Optionally, you may use datasets that exclude the first column containing the ID of each sequence. In this case, be sure to use the `--excludeSeqID` flag.
 
 **Classification problem:** the labeled data should be integer class labels. For example, if there are 3 classes, then each datapoint should be either a '0', '1', or '2' (with no quotation marks).
-  
+
 **Regression problem:** If the user wishes to map each sequence or residue to a continuous real number, then each datapoint should be a float
 
 For example, datasets, see the TSV files provided in the **/data** folder.
@@ -99,10 +102,18 @@ Copyright (c) 2020-2025, Holehouse Lab
 
 ### Change log 
 
-* Version 1.7.6 [May 2025]: Updated the build process to use pyproject.toml and versioningit for version updates, so PARROT is now compatible with Python 3.13+.
+* Version 1.7.7 [Dec 2026]: Bug fix release. Note that 1.7.6 was tagged on GitHub but never uploaded to PyPI, so 1.7.7 is the first PyPI release that includes the 1.7.6 changes below.
+    * Fixed a crash at the end of `parrot-train` (when evaluating the test set) for residue classification datasets with numpy 1.24 or newer, since `np.int` no longer exists in numpy.
+    * Fixed a crash in `parrot-preprocess` when using `--remove-sequence-duplicates` together with `--verbose`.
+    * Fixed `parrot-preprocess --cb-shuffle-off`, which was backwards: residue class balancing didn't shuffle the data by default, and *did* shuffle it when you passed `--cb-shuffle-off`. Shuffling is now on by default, as the help text says. Heads up - if you've been running `--class-balance` on residue data without `--cb-shuffle-off`, you'll now get the data back in a different (shuffled) order, and possibly a different subset of lines removed.
+    * Fixed the error for out-of-range class labels, which said labels must be between 0 and N when it should say 0 and N-1 (where N is the number of classes passed with `-c`).
+    * Fixed the command-line tests, which had stopped actually running the commands (so they failed regardless of whether PARROT worked). They now call each tool directly, and no longer depend on which directory you run `pytest` from.
+    * GPy and GPyOpt are now only imported when `parrot-optimize` actually runs Bayesian optimization, so `import parrot` (and `parrot-train`/`parrot-predict`) no longer prints an "Error importing GPy" message when the optional `[optimize]` extras aren't installed. If they're missing, `parrot-optimize` now fails straight away with an `ImportError` that tells you to `pip install idptools-parrot[optimize]`, instead of training through the whole initial hyperparameter search and then crashing with a `NameError`.
+    * Removed the hard-coded `parrot/_version.py` from the repo, since versioningit generates it at build time.
+* Version 1.7.6 [May 2025]: Updated the build process to use pyproject.toml and versioningit for version updates, so PARROT is now compatible with Python 3.13+. Also dropped `argparse` as a dependency, since it's part of the Python standard library.
 * Version 1.7.2: Updated Python dependency so PARROT is compatible with Python 3.8, 3.9, and 3.10. 
 
 #### Acknowledgements
- 
+
 Project based on the 
 [Computational Molecular Science Python Cookiecutter](https://github.com/molssi/cookiecutter-cms) version 1.3.

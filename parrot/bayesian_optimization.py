@@ -19,18 +19,35 @@ from parrot import train_network
 from parrot import brnn_architecture
 
 
-def _import_gpy():
-    """Lazy import of GPy/GPyOpt, raising an informative error if missing."""
+def _import_gpy() -> type:
+    """Import GPy and GPyOpt on demand and return GPyOpt's optimizer class.
+
+    GPy and GPyOpt are optional dependencies (the ``[optimize]`` extra), so
+    we only import them when Bayesian optimization is actually going to run.
+    That way ``import parrot`` works fine on a base install.
+
+    Returns
+    -------
+    type
+        The ``GPyOpt.methods.BayesianOptimization`` class.
+
+    Raises
+    ------
+    ImportError
+        If GPy or GPyOpt can't be imported. The original error is chained
+        onto this one, so if GPy is installed but broken (e.g. built against
+        an incompatible numpy) you can still see the real cause.
+    """
     try:
-        import GPy
-        import GPyOpt
+        import GPy  # noqa: F401 - imported only to check GPy is available
+        import GPyOpt  # noqa: F401 - imported only to check GPyOpt is available
         from GPyOpt.methods import BayesianOptimization
-    except ImportError:
+    except ImportError as import_error:
         raise ImportError(
             'Error importing GPy. '
             'If trying to run parrot-optimize, make sure to use '
             '`pip install idptools-parrot[optimize]`'
-        )
+        ) from import_error
     return BayesianOptimization
 
 
@@ -233,23 +250,38 @@ class BayesianOptimizer(object):
 
         return y, avg_stddev
 
-    def optimize(self):
+    def optimize(self) -> np.ndarray:
         """Set up and run Bayesian Optimization on the BRNN using GPy
+
+        First trains networks on a fixed grid of 13 hyperparameter sets (with
+        k-fold CV) to get starting points and a noise estimate, then hands
+        those to GPyOpt to search the space defined in ``self.bds``.
 
         Returns
         -------
-        list
-                the best hyperparameters are chosen by Bayesian Optimization. Returned
-                in the order: [lr, nl, hs]
+        numpy.ndarray
+                the best hyperparameters chosen by Bayesian Optimization, in the
+                order: [log10(lr), nl, hs]. Note the learning rate comes back as
+                its log10, so callers need to do ``10**x[0]`` to get the actual
+                learning rate.
+
+        Raises
+        ------
+        ImportError
+                If GPy/GPyOpt aren't installed. We check this before any training
+                so a missing install fails straight away, instead of after the
+                (potentially very long) initial search.
         """
+
+        # Do this first - the initial search below trains 13 x n_folds networks,
+        # and we don't want to burn all that time only to find GPy is missing
+        BayesianOptimization = _import_gpy()
 
         # Initial hyperparameter search -- used to get noise estimate
         x_init = np.array([[-3.0, 1, 20], [-3.0, 2, 20], [-3.0, 3, 20], [-3.0, 4, 20], [-3.0, 5, 20],
                            [-2.0, 2, 20], [-3.3, 2, 20], [-4.0, 2, 20], [-5.0, 2, 20],
                            [-3.0, 2, 5],  [-3.0, 2, 15], [-3.0, 2, 35], [-3.0, 2, 50]])
         y_init, noise = self.initial_search(x_init)
-
-        BayesianOptimization = _import_gpy()
 
         if self.silent is False:
             print("\nInitial search results:")

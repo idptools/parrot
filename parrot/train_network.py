@@ -8,8 +8,10 @@ idptools-parrot was developed by the Holehouse lab
 Question/comments/concerns? Raise an issue on github:
 https://github.com/idptools/parrot
 
-Licensed under the MIT license. 
+Licensed under the MIT license.
 """
+
+from typing import List, Tuple
 
 import torch
 import torch.nn as nn
@@ -198,10 +200,10 @@ def train(network, train_loader, val_loader, datatype, problem_type, weights_fil
     return avg_train_losses, avg_val_losses
 
 
-def test_labeled_data(network, test_loader, datatype,
-                      problem_type, weights_file, num_classes,
-                      probabilistic_classification, include_figs, 
-                      device, output_file_prefix=''):
+def test_labeled_data(network: nn.Module, test_loader: DataLoader, datatype: str,
+                      problem_type: str, weights_file: str, num_classes: int,
+                      probabilistic_classification: bool, include_figs: bool,
+                      device: str, output_file_prefix: str = '') -> Tuple[float, List[list]]:
     """Test a trained BRNN on labeled sequences
 
     Using the saved weights of a trained network, run a set of sequences through
@@ -320,7 +322,7 @@ def test_labeled_data(network, test_loader, datatype,
                 pred_values = []
                 for j in range(len(predictions[i][2])):
                     pred_values = np.argmax(predictions[i][2], axis=1)[0]
-                predictions[i][2] = np.array(pred_values, dtype=np.int)
+                predictions[i][2] = np.array(pred_values, dtype=int)
 
         elif datatype == 'sequence':
             if probabilistic_classification:
